@@ -133,6 +133,31 @@ function brief(row, now) {
 
 // ---------------------------------------------------------------- the checks --
 
+/**
+ * The sign-up link for this person. The bare app address opens the BRAND
+ * log in page ("Welcome back... work email"), which is where both creators
+ * who asked for the link in the first week landed, and neither signed up
+ * (30 Nov 2026). Creators go to the creator sign up, brands to the brand one,
+ * with their address already filled in and the visit marked as outreach so
+ * signup_attributions shows it.
+ */
+export function signupLinkFor(row) {
+  const creator = row?.audience === "creator";
+  const params = new URLSearchParams({
+    utm_source: "outreach",
+    utm_medium: "email",
+    utm_campaign: creator ? "creator_reply" : "brand_reply",
+  });
+  const email = String(row?.to_email || "").trim();
+  if (email) params.set("email", email);
+  return `${LINKS.signup}/auth/${creator ? "creator" : "brand"}/sign-up?${params}`;
+}
+
+/** The answer with the bare app address swapped for this person's link. */
+export function withSignupLink(reply, row) {
+  return String(reply).replace(/https:\/\/app\.linkable\.link\/?(?=[\s).,;:!?]|$)/g, signupLinkFor(row));
+}
+
 const allowedLink = (url) => Object.values(LINKS).some((ok) => url.replace(/[).,]+$/, "") === ok || url.startsWith(`${ok}/`) || url.startsWith(`${ok}?`));
 
 /** Why an answer may not be sent; "" when it may. Pure. */
@@ -220,7 +245,7 @@ export async function decide(row, { ask = claudeMessage, now = new Date() } = {}
       return { action: out.action === "no_answer" ? "no_answer" : "hand_over", intent, reply: "", reason: String(out.reason || "").slice(0, 400), cost };
     }
     problem = answerProblem(out.reply, known(), row.audience === "brand" ? creatorList(row) : []);
-    if (!problem) return { action: "answer", intent, reply: String(out.reply).trim(), reason: String(out.reason || "").slice(0, 400), cost };
+    if (!problem) return { action: "answer", intent, reply: withSignupLink(String(out.reply).trim(), row), reason: String(out.reason || "").slice(0, 400), cost };
   }
   return { action: "hand_over", intent: "other", reply: "", reason: `The answer written for this was refused twice: ${problem}.`, cost };
 }
