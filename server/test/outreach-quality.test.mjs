@@ -27,6 +27,7 @@ test("customer-service inboxes and help desks are not written to; info@ and hell
 
 test("placeholder addresses and countries we do not write to are refused", () => {
   assert.equal(refusal(brand("ihre@email.com"), NOW), "placeholder address");
+  assert.equal(refusal(brand("postmaster@molleln.com"), NOW), "technical inbox");
   assert.equal(refusal(brand("your@domain.com"), NOW), "placeholder address");
   assert.match(refusal(brand("info@manposh.pk"), NOW), /\.pk/);
   assert.match(refusal(creator("katie.ma@eelin.com.tw"), NOW), /\.tw/);

@@ -289,6 +289,9 @@ test("a person in Italy or Spain gets every step in their language, on the same 
   const { LOCAL_SEQUENCES, sequenceFor } = await import("../lib/direct-outreach.js");
   for (const lang of ["it", "es"]) {
     for (const [key, english] of Object.entries(SEQUENCES)) {
+      // The names email is an English-only test (outreach-names.js): an
+      // Italian or Spanish brand never gets it.
+      if (key === "brand_names") continue;
       const local = LOCAL_SEQUENCES[lang][key];
       assert.equal(local.audience, english.audience, `${lang} ${key}`);
       assert.deepEqual(local.steps.map((x) => x.afterDays), english.steps.map((x) => x.afterDays), `${lang} ${key} days`);
