@@ -13,6 +13,8 @@
 // hello@ and contact@ stay: at a small shop they are often the founder.
 const SUPPORT_INBOX = /^(support|help|service|customer|care|orders?|returns?|writetous|enquir|inquir|sales|admin|retail|gifts?|wholesale|press|billing|accounts?|cs[._-]|shop$)/i;
 // Help-desk domains are a support queue by definition.
+// Technical inboxes: they reach whoever runs the mail server, not the shop.
+const TECHNICAL_INBOX = /^(postmaster|hostmaster|webmaster|abuse|mailer-daemon|no-?reply|donotreply|dmarc|bounces?)$/i;
 const HELPDESK_DOMAIN = /(^|\.)(zendesk\.com|gorgias\.help|freshdesk\.com|helpscoutapp\.com)$/i;
 // Addresses left in a theme: your@email.com, ihre@email.com, name@domain.com.
 const PLACEHOLDER_DOMAIN = /^(email|domain|yourdomain|example|company|site|test|mail)\.(com|de|net|org)$|^example\./i;
@@ -54,6 +56,7 @@ export function refusal(row, now = new Date()) {
   const [local = "", domain = ""] = email.split("@");
   const v = row.variables || {};
   if (PLACEHOLDER_DOMAIN.test(domain) || PLACEHOLDER_LOCAL.test(local)) return "placeholder address";
+  if (TECHNICAL_INBOX.test(local)) return "technical inbox";
   const cc = domain.split(".").pop();
   if (cc.length === 2 && !OUR_CC.has(cc) && !GENERIC_CC.has(cc)) return `address in .${cc}, not a country we write to`;
   if (row.audience === "brand") {

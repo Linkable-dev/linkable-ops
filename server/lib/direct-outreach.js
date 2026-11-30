@@ -13,6 +13,7 @@
 import crypto from "node:crypto";
 import { supabase } from "./supabase.js";
 import { mendVariables, refusal } from "./outreach-quality.js";
+import { NAMES_SEQUENCE, namesEligible, namesVariables } from "./outreach-names.js";
 
 const TABLE = "prospector_outbox";
 // One row per email, with what happened to it. Kept for analysis.
@@ -90,6 +91,17 @@ export const SEQUENCES = {
         ],
       },
       { afterDays: 4, body: ["{{greeting}}", NINETEEN, "{{socialProof}}", DEMO, SIGN_OFF] },
+      LAST_BRAND_STEP,
+    ],
+  },
+  // The test from 30 Nov 2026 (outreach-names.js): opens with the creators by
+  // name. Same days apart as brand_a/brand_b, so the two can be compared.
+  [NAMES_SEQUENCE]: {
+    audience: "brand",
+    steps: [
+      { afterDays: 0, subject: "{{namesSubject}}", body: ["{{greeting}}", "{{namesLine}}", "{{namesWhy}}", "{{namesOffer}}", SIGN_OFF] },
+      { afterDays: 3, body: ["{{greeting}}", "{{namesNudge}}", SIGN_OFF] },
+      { afterDays: 4, body: ["{{greeting}}", NINETEEN, DEMO, SIGN_OFF] },
       LAST_BRAND_STEP,
     ],
   },
@@ -259,8 +271,10 @@ export function compose(row, stepIndex) {
   const step = sequence.steps[stepIndex];
   if (!step) return { problem: `"${row.sequence}" has no step ${stepIndex + 1}` };
 
-  // Greeting checked and known broken sentences mended (outreach-quality.js).
-  const variables = mendVariables(row);
+  // Greeting checked and known broken sentences mended (outreach-quality.js),
+  // and the names email's own lines (outreach-names.js).
+  const mended = mendVariables(row);
+  const variables = row.sequence === NAMES_SEQUENCE ? namesVariables({ ...row, variables: mended }) : mended;
   const body = fill(step.body.join("\n\n"), variables);
   let subject;
   let missing = body.missing;
@@ -639,6 +653,14 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
     if (!dryRun) await update(row.id, { status: "skipped", stop_reason: why });
   }
   out.due = sendable.length;
+
+  // The names email test: a brand about to get its first email, with named
+  // creators and a recent post, gets the names email instead (outreach-names.js).
+  for (const row of sendable) {
+    if (!namesEligible(row, now)) continue;
+    row.sequence = NAMES_SEQUENCE;
+    if (!dryRun) await update(row.id, { sequence: NAMES_SEQUENCE });
+  }
 
   const picked = choose(sendable, state, now, limit);
   out.held = picked.held;

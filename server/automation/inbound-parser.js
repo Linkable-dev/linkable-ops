@@ -44,6 +44,18 @@ export function looksLikeAutoReply(headers, body) {
   if (b.includes("out of office") || b.includes("out-of-office")) return true;
   if (b.includes("currently away") || b.includes("on holiday")) return true;
   if (b.includes("automatic reply") || b.includes("auto-reply")) return true;
+  // Help-desk receipts. 30 Nov 2026: "Thanks for reaching out! One of our
+  // stylists will be in touch with you shortly... In the meantime, feel free to
+  // browse through our help resources" counted as a brand's reply and stopped
+  // its follow-ups.
+  const receipts = [
+    "will be in touch with you shortly", "will be in touch shortly", "in the meantime, feel free to browse",
+    "help resources", "we have received your", "we've received your", "your request has been received",
+    "this is an automated", "this is an automatic", "do not reply to this email", "please do not reply",
+    "support ticket", "ticket number", "ticket #", "our team will get back to you", "we aim to respond within",
+    "we will respond within", "we'll get back to you within", "business days", "customer service hours",
+  ];
+  if (receipts.some((p) => b.includes(p))) return true;
   return false;
 }
 
