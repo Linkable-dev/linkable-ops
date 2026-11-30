@@ -14,6 +14,7 @@ import crypto from "node:crypto";
 import { supabase } from "./supabase.js";
 import { mendVariables, refusal } from "./outreach-quality.js";
 import { NAMES_SEQUENCE, namesEligible, namesVariables } from "./outreach-names.js";
+import { MATCHES_SEQUENCE, loadCreatorPool, matchesEligible, matchesVariables, pickCreators } from "./outreach-matches.js";
 
 const TABLE = "prospector_outbox";
 // One row per email, with what happened to it. Kept for analysis.
@@ -101,6 +102,17 @@ export const SEQUENCES = {
     steps: [
       { afterDays: 0, subject: "{{namesSubject}}", body: ["{{greeting}}", "{{namesLine}}", "{{namesWhy}}", "{{namesOffer}}", SIGN_OFF] },
       { afterDays: 3, body: ["{{greeting}}", "{{namesNudge}}", SIGN_OFF] },
+      { afterDays: 4, body: ["{{greeting}}", NINETEEN, DEMO, SIGN_OFF] },
+      LAST_BRAND_STEP,
+    ],
+  },
+  // Brands nobody was seen posting about get creators already on Linkable
+  // who fit them (outreach-matches.js, 30 Nov 2026). Same days apart.
+  [MATCHES_SEQUENCE]: {
+    audience: "brand",
+    steps: [
+      { afterDays: 0, subject: "{{matchesSubject}}", body: ["{{greeting}}", "{{matchesIntro}}", "{{matchesLine}}", "{{matchesHow}}", "{{matchesOffer}}", SIGN_OFF] },
+      { afterDays: 3, body: ["{{greeting}}", "{{matchesNudge}}", SIGN_OFF] },
       { afterDays: 4, body: ["{{greeting}}", NINETEEN, DEMO, SIGN_OFF] },
       LAST_BRAND_STEP,
     ],
@@ -618,7 +630,37 @@ export function choose(rows, state, now = new Date(), limit = 40) {
  * (direct_send_paused), which this also switches on when a mailbox is in
  * trouble.
  */
-export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false } = {}) {
+/** Brands about to get a first email with nobody to name: creators on
+ *  Linkable that fit them, kept on the row so every later step and the reply
+ *  agent see the same three. */
+export async function assignMatches(rows, { now = new Date(), dryRun = false, pool = null } = {}) {
+  const wanted = rows.filter((r) => r.audience === "brand" && (r.step || 0) === 0 && ["brand_a", "brand_b"].includes(r.sequence));
+  if (!wanted.length) return 0;
+  let assigned = 0;
+  try {
+    const { data: leads } = await supabase.from("prospector_leads")
+      .select("handle,country,vertical_effective,intent_signal,intent_post_url,intent_posted_at")
+      .in("handle", wanted.map((r) => r.handle).filter(Boolean));
+    const byHandle = new Map((leads || []).map((l) => [l.handle, l]));
+    let creators = pool;
+    for (const row of wanted) {
+      const lead = byHandle.get(row.handle);
+      if (!matchesEligible(row, lead)) continue;
+      creators = creators || await loadCreatorPool();
+      const picked = pickCreators(creators, { country: lead.country, vertical: lead.vertical_effective, seed: row.handle || row.to_email });
+      if (picked.length < 2) continue;
+      row.sequence = MATCHES_SEQUENCE;
+      row.variables = matchesVariables(row, lead, picked, now);
+      assigned += 1;
+      if (!dryRun) await update(row.id, { sequence: MATCHES_SEQUENCE, variables: row.variables });
+    }
+  } catch (err) {
+    console.error("matching creators to brands failed:", err.message);
+  }
+  return assigned;
+}
+
+export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null } = {}) {
   const out = { due: 0, sent: 0, stopped: 0, failed: 0, held: 0, dry_run: dryRun, log: [] };
   if (paused) return { ...out, paused: true };
   const day = new Date(now).getUTCDay();
@@ -660,6 +702,23 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
     if (!namesEligible(row, now)) continue;
     row.sequence = NAMES_SEQUENCE;
     if (!dryRun) await update(row.id, { sequence: NAMES_SEQUENCE });
+  }
+  // A brand with nobody to name gets creators on Linkable who fit it
+  // (outreach-matches.js). A failure here leaves them on the old email.
+  await assignMatches(sendable, { now, dryRun, pool });
+  // A brand left on the old email with nothing to show (no creator post, no
+  // call) and no creators to offer: the worker hands these over expecting a
+  // match, so without one there is no email worth sending.
+  for (let i = sendable.length - 1; i >= 0; i--) {
+    const row = sendable[i];
+    if (row.audience !== "brand" || (row.step || 0) !== 0 || !["brand_a", "brand_b"].includes(row.sequence)) continue;
+    const v = row.variables || {};
+    if (String(v.topCreatorPost || "").trim() || String(v.intentPostUrl || "").trim()) continue;
+    sendable.splice(i, 1);
+    out.skipped += 1;
+    out.due -= 1;
+    out.log.push(`${row.to_email}: not sent, nothing to show and no creators to offer`);
+    if (!dryRun) await update(row.id, { status: "skipped", stop_reason: "nothing to show and no creators to offer" });
   }
 
   const picked = choose(sendable, state, now, limit);
