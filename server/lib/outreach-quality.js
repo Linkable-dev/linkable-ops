@@ -16,8 +16,9 @@ const SUPPORT_INBOX = /^(support|help|service|customer|care|orders?|returns?|wri
 // Technical inboxes: they reach whoever runs the mail server, not the shop.
 const TECHNICAL_INBOX = /^(postmaster|hostmaster|webmaster|abuse|mailer-daemon|no-?reply|donotreply|dmarc|bounces?)$/i;
 const HELPDESK_DOMAIN = /(^|\.)(zendesk\.com|gorgias\.help|freshdesk\.com|helpscoutapp\.com)$/i;
-// Addresses left in a theme: your@email.com, ihre@email.com, name@domain.com.
-const PLACEHOLDER_DOMAIN = /^(email|domain|yourdomain|example|company|site|test|mail)\.(com|de|net|org)$|^example\./i;
+// Addresses left in a theme: your@email.com, ihre@email.com, name@domain.com,
+// hello@store-name.com (bounced 30 Nov 2026), info@yourstore.com.
+const PLACEHOLDER_DOMAIN = /^(your|my)?[-_]?(email|domain|example|company|site|website|test|mail|store|shop)[-_]?(name)?\.(com|de|net|org|co\.uk)$|^example\./i;
 const PLACEHOLDER_LOCAL = /^(ihre|your|yours|yourname|name|email|user|username|test|xxx+)$/i;
 // A creator's agent answers for a roster, not for the creator.
 const AGENCY = /talent|agency|agent\b|agent\.|agents|management|mgmt|-social\./i;

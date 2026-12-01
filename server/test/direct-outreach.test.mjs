@@ -362,3 +362,12 @@ test("two timers, one round: a late start belongs to the round it was meant for"
   assert.equal(roundOf("2026-11-23T16:09:00Z"), "2026-11-23T15");
   assert.notEqual(roundOf("2026-11-24T09:10:00Z"), roundOf("2026-11-23T09:10:00Z"));
 });
+
+test("the ramp can move each mailbox on its own", async () => {
+  const { aheadFor } = await import("../lib/direct-outreach.js");
+  assert.equal(aheadFor(1, "creator"), 1);
+  assert.equal(aheadFor({ brand: 1, creator: 2 }, "creator"), 2);
+  assert.equal(aheadFor({ brand: 1, creator: 2 }, "brand"), 1);
+  assert.equal(aheadFor({ creator: 2 }, "brand"), 0);
+  assert.equal(aheadFor(null, "brand"), 0);
+});
