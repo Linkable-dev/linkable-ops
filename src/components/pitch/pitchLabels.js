@@ -38,6 +38,7 @@ export const STATUS_OPTIONS = [
   { value: "changes_requested", label: "Changes asked" },
   { value: "declined", label: "Declined" },
   { value: "ready", label: "Draft" },
+  { value: "no_contact_yet", label: "No contact yet" },
   { value: "no_contact", label: "No contact found" },
   { value: "expired", label: "Expired" },
   { value: "skipped", label: "Skipped" },
@@ -54,10 +55,34 @@ const LEMLIST_NOTE = {
   ended: "Sequence finished",
 };
 
+// Main app, 1 Dec 2026 (Federico's option C): a pitch nobody can be found
+// for is never sent back to the creator. She sees it as sent while the
+// queue keeps looking (lemlist_state 'no_contact', tried again 1, 3, 7 days
+// after Send, then weekly); 30 days on with nobody it ends quietly
+// (lemlist_state 'ended', lemlist_error "no contact found within 30
+// days..."), still Sent for her. Giving the brand a contact sends it on the
+// next run: go run ./scripts/pitch_admin set-contact <brand> <email>.
+export const SET_CONTACT_HINT = "She sees it as sent. Add a contact with pitch_admin set-contact and it goes out on the next run";
+
+export function noContactYet(p) {
+  return p.status === "scheduled" && p.lemlist_state === "no_contact";
+}
+
+export function noContactEnded(p) {
+  return p.status === "scheduled" && p.lemlist_state === "ended" && /^no contact found/.test(p.lemlist_error || "");
+}
+
 // The status tag and the line under it.
 export function pitchStatus(p) {
   if (p.status === "ready" && p.lemlist_state === "failed") {
     return { label: "No contact found", color: "#B91C1C", note: p.lemlist_error || "Back with the creator to send again" };
+  }
+  if (noContactYet(p)) {
+    const why = String(p.lemlist_error || "").replace(/^no contact yet: /, "");
+    return { label: "No contact yet", color: "#B45309", note: [why && why.charAt(0).toUpperCase() + why.slice(1), SET_CONTACT_HINT].filter(Boolean).join(". ") };
+  }
+  if (noContactEnded(p)) {
+    return { label: "No contact found", color: "#9CA3AF", note: "Nobody found within 30 days of Send: it never went out. She sees it as sent with no reply" };
   }
   // Send from my email: Linkable finds the contact, then the creator sends it.
   if (p.status === "scheduled" && p.delivery === "own" && p.own_email_state === "ready") {
@@ -85,7 +110,9 @@ const EVENT = {
   scheduled: "Creator pressed Send",
   enrolled: "Added to the Lemlist sequence",
   sent: "Sent",
-  lemlist_failed: "No contact found for the brand",
+  lemlist_failed: "Back in the creator's drafts",
+  no_contact_held: "No contact found yet: kept as sent for her, tried again later",
+  no_contact_ended: "Nobody found in 30 days: ended quietly (still sent for her)",
   bounced: "The address bounced",
   opened: "Brand opened the email",
   viewed: "Brand opened the proposal",
@@ -139,6 +166,11 @@ export function eventNote(e) {
     if (d.source) parts.push(d.source === "claude" ? "written by AI" : "from the template");
   }
   if (e.event === "enrolled" && d.contact_source) parts.push(`contact from ${d.contact_source.replace(/_/g, " ")}`);
+  if (e.event === "no_contact_held") {
+    if (d.why) parts.push(String(d.why));
+    if (d.next_try) parts.push(`next try ${when(d.next_try)}`);
+  }
+  if (e.event === "lemlist_failed" && d.why) parts.push(String(d.why));
   if (d.sandboxed) parts.push("to a tester, not the brand");
   if (d.to) parts.push(String(d.to));
   if (d.error) parts.push(String(d.error));

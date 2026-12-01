@@ -135,7 +135,13 @@ export default function PitchCreatorsPage() {
                     sub={[c.instagram_username && `@${c.instagram_username}`, c.email].filter(Boolean).join(" · ")} />;
       case "followers":
         return count(c.instagram_followers_count) || <span style={{ color: t.textMuted }}>—</span>;
-      case "sent": return num(c.sent, t);
+      case "sent":
+        return (
+          <span>
+            {num(c.sent, t)}
+            {c.no_contact_yet > 0 && <span style={{ color: t.warning, fontSize: 12 }} title="Sent, waiting for a contact at the brand: she sees them as sent. pitch_admin set-contact sends them"> · {c.no_contact_yet} no contact yet</span>}
+          </span>
+        );
       case "viewed": return num(c.viewed, t);
       case "replied": return num(c.replied, t);
       case "accepted": return num(c.accepted, t);

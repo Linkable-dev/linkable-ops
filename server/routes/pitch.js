@@ -122,6 +122,9 @@ const PITCH_FILTERS = {
     ...Object.fromEntries(STATUSES.map((s) => [s, `p.status = '${s}'`])),
     replied: "p.replied_at IS NOT NULL",
     no_contact: "p.lemlist_state = 'failed'",
+    // Main app option C (1 Dec 2026): held for a contact, or ended after 30
+    // days with nobody, both still Sent for the creator.
+    no_contact_yet: "(p.lemlist_state = 'no_contact' OR (p.status = 'scheduled' AND p.lemlist_state = 'ended' AND p.lemlist_error LIKE 'no contact found%'))",
   }),
   channel: enumFilter({
     lemlist: "p.delivery = 'lemlist' AND NOT p.from_my_email",
@@ -155,6 +158,7 @@ const CREATOR_FROM = `
            count(*) FILTER (WHERE p.replied_at IS NOT NULL)::int AS replied,
            count(*) FILTER (WHERE p.accepted_at IS NOT NULL OR p.status = 'accepted')::int AS accepted,
            count(*) FILTER (WHERE p.lemlist_state = 'failed' AND p.status = 'ready')::int AS no_contact,
+           count(*) FILTER (WHERE p.lemlist_state = 'no_contact')::int AS no_contact_yet,
            max(p.sent_at) AS last_sent_at,
            min(p.created) AS first_pitch_at
       FROM pitches p WHERE p.creator_user_id = u.id AND p.deleted = '-infinity'
@@ -169,7 +173,7 @@ const CREATOR_COLUMNS = `
   COALESCE(s.written, 0) AS written, COALESCE(s.expired, 0) AS expired,
   COALESCE(s.drafts, 0) AS drafts, COALESCE(s.sent, 0) AS sent, COALESCE(s.viewed, 0) AS viewed,
   COALESCE(s.replied, 0) AS replied, COALESCE(s.accepted, 0) AS accepted,
-  COALESCE(s.no_contact, 0) AS no_contact, s.last_sent_at, s.first_pitch_at`;
+  COALESCE(s.no_contact, 0) AS no_contact, COALESCE(s.no_contact_yet, 0) AS no_contact_yet, s.last_sent_at, s.first_pitch_at`;
 const CREATOR_VIEWS = {
   all: null,
   sent: "COALESCE(s.sent, 0) > 0",
@@ -525,6 +529,7 @@ export function pitchRoutes({ query = cloudSqlQuery, sign = signedUrls, reviews 
                   count(*) FILTER (WHERE status = 'in_review')::int AS in_review,
                   count(*) FILTER (WHERE status = 'ready')::int AS drafts,
                   count(*) FILTER (WHERE status = 'ready' AND lemlist_state = 'failed')::int AS no_contact,
+                  count(*) FILTER (WHERE status = 'scheduled' AND lemlist_state = 'no_contact')::int AS no_contact_yet,
                   (SELECT count(*)::int FROM pitch_creators WHERE enabled) AS weekly_creators
              FROM pitches WHERE deleted = '-infinity'`,
         ),
