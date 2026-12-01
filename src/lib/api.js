@@ -214,6 +214,8 @@ export const api = {
   // Pitch: every pitch creators sent and what came of it, and the creators
   // who pitch. Read-only on pitches; weekly picks is the one switch.
   getPitchSummary: ({ days } = {}) => request(`/pitch/summary?${buildQs({ days })}`),
+  getPitchSending: () => request("/pitch/sending"),
+  resumePitchSending: () => request("/pitch/sending/resume", { method: "POST" }),
   getPitches: ({ view, limit = 25, offset = 0, filters, sortBy, sortDir } = {}) =>
     request(`/pitch/pitches?${buildQs({ view, limit, offset, filters, sortBy, sortDir })}`),
   getPitch: (id) => request(`/pitch/pitches/${id}`),
