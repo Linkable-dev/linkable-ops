@@ -468,12 +468,19 @@ export function newPeopleAllowed(firstEverSentAt, now = new Date(), aheadWeeks =
   return RAMP[Math.max(0, Math.min(weeks + ahead, RAMP.length - 1))];
 }
 
-/** The team setting that moves the ramp forward; 0 when unset or unreadable. */
+/** The team setting that moves the ramp forward; 0 when unset or unreadable.
+ *  A number moves both mailboxes; { brand, creator } moves each on its own
+ *  (1 Dec 2026: creators answer, brands bounce, so creators went faster). */
+export function aheadFor(value, audience) {
+  if (value && typeof value === "object") return Number(value[audience]) || 0;
+  return Number(value) || 0;
+}
+
 async function rampAheadWeeks() {
   const { data, error } = await supabase.from("prospector_settings").select("value")
     .eq("key", "direct_send_ramp_ahead_weeks").maybeSingle();
   if (error || !data) return 0;
-  return Number(data.value) || 0;
+  return data.value;
 }
 
 // 2. Never in a burst. The job runs at these hours (UTC, vercel.json); each
@@ -583,8 +590,8 @@ export async function standing(now = new Date()) {
     if (row.stop_reason === "complaint" && row.updated_at >= since) a.complaints += 1;
   }
   const ahead = await rampAheadWeeks();
-  for (const a of Object.values(out)) {
-    a.allowed_new = newPeopleAllowed(a.first_ever, now, ahead);
+  for (const [audience, a] of Object.entries(out)) {
+    a.allowed_new = newPeopleAllowed(a.first_ever, now, aheadFor(ahead, audience));
     a.trouble = trouble(a);
   }
   return out;

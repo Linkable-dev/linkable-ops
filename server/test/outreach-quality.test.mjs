@@ -29,6 +29,10 @@ test("placeholder addresses and countries we do not write to are refused", () =>
   assert.equal(refusal(brand("ihre@email.com"), NOW), "placeholder address");
   assert.equal(refusal(brand("postmaster@molleln.com"), NOW), "technical inbox");
   assert.equal(refusal(brand("your@domain.com"), NOW), "placeholder address");
+  for (const bad of ["hello@store-name.com", "info@yourstore.com", "hi@shopname.co.uk", "contact@your-website.com"]) {
+    assert.equal(refusal(brand(bad), NOW), "placeholder address", bad);
+  }
+  assert.equal(refusal(brand("hello@storeroomlondon.com"), NOW), null);
   assert.match(refusal(brand("info@manposh.pk"), NOW), /\.pk/);
   assert.match(refusal(creator("katie.ma@eelin.com.tw"), NOW), /\.tw/);
   assert.equal(refusal(brand("info@lumoraofficial.co.uk"), NOW), null);
