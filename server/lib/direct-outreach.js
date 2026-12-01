@@ -13,8 +13,8 @@
 import crypto from "node:crypto";
 import { supabase } from "./supabase.js";
 import { mendVariables, refusal } from "./outreach-quality.js";
-import { NAMES_SEQUENCE, namesEligible, namesVariables } from "./outreach-names.js";
-import { MATCHES_SEQUENCE, loadCreatorPool, matchesEligible, matchesVariables, pickCreators } from "./outreach-matches.js";
+import { NAMES_SEQUENCE, brandSignupLink, namesEligible, namesVariables } from "./outreach-names.js";
+import { MATCHES_SEQUENCE, loadCreatorPool, matchesCopy, matchesEligible, matchesVariables, pickCreators } from "./outreach-matches.js";
 
 const TABLE = "prospector_outbox";
 // One row per email, with what happened to it. Kept for analysis.
@@ -95,26 +95,29 @@ export const SEQUENCES = {
       LAST_BRAND_STEP,
     ],
   },
-  // The test from 30 Nov 2026 (outreach-names.js): opens with the creators by
-  // name. Same days apart as brand_a/brand_b, so the two can be compared.
+  // Since 1 Dec 2026 every English brand gets one of these two, and brands
+  // part-way through brand_a/brand_b switch to them at their next step: the
+  // old email (a question about affiliate tracking) had 0 replies from 48.
+  // Each step stands on its own for that reason. Same days apart as before.
+  // The names email (outreach-names.js): creators seen posting about the brand.
   [NAMES_SEQUENCE]: {
     audience: "brand",
     steps: [
       { afterDays: 0, subject: "{{namesSubject}}", body: ["{{greeting}}", "{{namesLine}}", "{{namesWhy}}", "{{namesOffer}}", SIGN_OFF] },
       { afterDays: 3, body: ["{{greeting}}", "{{namesNudge}}", SIGN_OFF] },
       { afterDays: 4, body: ["{{greeting}}", NINETEEN, DEMO, SIGN_OFF] },
-      LAST_BRAND_STEP,
+      { afterDays: 7, body: ["{{greeting}}", "Last one from me, I won't keep going.", "{{namesLast}}", "Otherwise no hard feelings, good luck with it.", SIGN_OFF] },
     ],
   },
   // Brands nobody was seen posting about get creators already on Linkable
-  // who fit them (outreach-matches.js, 30 Nov 2026). Same days apart.
+  // who fit them (outreach-matches.js), profiles in the email.
   [MATCHES_SEQUENCE]: {
     audience: "brand",
     steps: [
-      { afterDays: 0, subject: "{{matchesSubject}}", body: ["{{greeting}}", "{{matchesIntro}}", "{{matchesLine}}", "{{matchesHow}}", "{{matchesOffer}}", SIGN_OFF] },
+      { afterDays: 0, subject: "{{matchesSubject}}", body: ["{{greeting}}", "{{matchesOpening}}\n{{matchesProfiles}}", "{{matchesHow}}", "{{matchesOffer}}", SIGN_OFF] },
       { afterDays: 3, body: ["{{greeting}}", "{{matchesNudge}}", SIGN_OFF] },
       { afterDays: 4, body: ["{{greeting}}", NINETEEN, DEMO, SIGN_OFF] },
-      LAST_BRAND_STEP,
+      { afterDays: 7, body: ["{{greeting}}", "Last one from me, I won't keep going.", "{{matchesLast}}", "Otherwise no hard feelings, good luck with it.", SIGN_OFF] },
     ],
   },
   brand_b: {
@@ -280,13 +283,24 @@ export function fill(template, variables) {
 export function compose(row, stepIndex) {
   const sequence = sequenceFor(row);
   if (!sequence) return { problem: `no wording called "${row.sequence}"` };
-  const step = sequence.steps[stepIndex];
+  let step = sequence.steps[stepIndex];
   if (!step) return { problem: `"${row.sequence}" has no step ${stepIndex + 1}` };
+  // A brand that switched wording part-way (switchedFrom) has not seen the
+  // creators yet: its first email in the new wording is the one that shows
+  // them, whatever step it lands on.
+  const v0 = row.variables || {};
+  if (v0.previousSequence && v0.previousSequence !== row.sequence && stepIndex === Number(v0.switchedAtStep) && stepIndex > 1) {
+    step = sequence.steps[1];
+  }
 
   // Greeting checked and known broken sentences mended (outreach-quality.js),
   // and the names email's own lines (outreach-names.js).
   const mended = mendVariables(row);
-  const variables = row.sequence === NAMES_SEQUENCE ? namesVariables({ ...row, variables: mended }) : mended;
+  const variables = row.sequence === NAMES_SEQUENCE
+    ? namesVariables({ ...row, variables: mended })
+    : row.sequence === MATCHES_SEQUENCE
+      ? matchesCopy({ ...row, variables: mended }, brandSignupLink(row, "brand_matches"))
+      : mended;
   const body = fill(step.body.join("\n\n"), variables);
   let subject;
   let missing = body.missing;
@@ -640,8 +654,28 @@ export function choose(rows, state, now = new Date(), limit = 40) {
 /** Brands about to get a first email with nobody to name: creators on
  *  Linkable that fit them, kept on the row so every later step and the reply
  *  agent see the same three. */
+/** A brand's variables, noting which wording its earlier emails used when it
+ *  moves to another part-way (the reply agent rebuilds the exchange from it). */
+export function switchedFrom(row) {
+  const v = { ...(row.variables || {}) };
+  if ((row.step || 0) > 0 && ["brand_a", "brand_b"].includes(row.sequence) && !v.previousSequence) {
+    v.previousSequence = row.sequence;
+    v.switchedAtStep = row.step;
+  }
+  return v;
+}
+
+/** The wording step `i` of this row was (or will be) written in. */
+export function sequenceAtStep(row, i) {
+  const v = row.variables || {};
+  return v.previousSequence && i < Number(v.switchedAtStep) ? v.previousSequence : row.sequence;
+}
+
 export async function assignMatches(rows, { now = new Date(), dryRun = false, pool = null } = {}) {
-  const wanted = rows.filter((r) => r.audience === "brand" && (r.step || 0) === 0 && ["brand_a", "brand_b"].includes(r.sequence));
+  // Old-email brands at any step, and matches rows kept before 1 Dec 2026
+  // (their sentences were stored; now the facts are, see matchesCopy).
+  const stale = (r) => r.sequence === MATCHES_SEQUENCE && !r.variables?.matchesWords;
+  const wanted = rows.filter((r) => r.audience === "brand" && (["brand_a", "brand_b"].includes(r.sequence) || stale(r)));
   if (!wanted.length) return 0;
   let assigned = 0;
   try {
@@ -652,12 +686,12 @@ export async function assignMatches(rows, { now = new Date(), dryRun = false, po
     let creators = pool;
     for (const row of wanted) {
       const lead = byHandle.get(row.handle);
-      if (!matchesEligible(row, lead)) continue;
+      if (!matchesEligible(stale(row) ? { ...row, sequence: "brand_a" } : row, lead)) continue;
       creators = creators || await loadCreatorPool();
       const picked = pickCreators(creators, { country: lead.country, vertical: lead.vertical_effective, seed: row.handle || row.to_email });
       if (picked.length < 2) continue;
+      row.variables = matchesVariables({ ...row, variables: switchedFrom(row) }, lead, picked, now);
       row.sequence = MATCHES_SEQUENCE;
-      row.variables = matchesVariables(row, lead, picked, now);
       assigned += 1;
       if (!dryRun) await update(row.id, { sequence: MATCHES_SEQUENCE, variables: row.variables });
     }
@@ -703,29 +737,30 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
   }
   out.due = sendable.length;
 
-  // The names email test: a brand about to get its first email, with named
-  // creators and a recent post, gets the names email instead (outreach-names.js).
+  // A brand with named creators and a recent post gets the names email
+  // (outreach-names.js), at whatever step it is.
   for (const row of sendable) {
     if (!namesEligible(row, now)) continue;
+    row.variables = switchedFrom(row);
     row.sequence = NAMES_SEQUENCE;
-    if (!dryRun) await update(row.id, { sequence: NAMES_SEQUENCE });
+    if (!dryRun) await update(row.id, { sequence: NAMES_SEQUENCE, variables: row.variables });
   }
   // A brand with nobody to name gets creators on Linkable who fit it
   // (outreach-matches.js). A failure here leaves them on the old email.
   await assignMatches(sendable, { now, dryRun, pool });
-  // A brand left on the old email with nothing to show (no creator post, no
-  // call) and no creators to offer: the worker hands these over expecting a
-  // match, so without one there is no email worth sending.
+  // An English brand still on the old email: nobody to name and no creators
+  // to offer, so nothing worth sending (the old email is retired, 1 Dec 2026).
+  // Italian and Spanish brands keep their own wording.
   for (let i = sendable.length - 1; i >= 0; i--) {
     const row = sendable[i];
-    if (row.audience !== "brand" || (row.step || 0) !== 0 || !["brand_a", "brand_b"].includes(row.sequence)) continue;
-    const v = row.variables || {};
-    if (String(v.topCreatorPost || "").trim() || String(v.intentPostUrl || "").trim()) continue;
+    if (row.audience !== "brand" || !["brand_a", "brand_b"].includes(row.sequence)) continue;
+    if (String(row.variables?.language || "en").toLowerCase() !== "en") continue;
+    const why = (row.step || 0) === 0 ? "nothing to show and no creators to offer" : "old brand email retired, no creators to show";
     sendable.splice(i, 1);
     out.skipped += 1;
     out.due -= 1;
-    out.log.push(`${row.to_email}: not sent, nothing to show and no creators to offer`);
-    if (!dryRun) await update(row.id, { status: "skipped", stop_reason: "nothing to show and no creators to offer" });
+    out.log.push(`${row.to_email}: not sent, ${why}`);
+    if (!dryRun) await update(row.id, { status: "skipped", stop_reason: why });
   }
 
   const picked = choose(sendable, state, now, limit);

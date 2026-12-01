@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { supabase } from "./supabase.js";
 import { claudeMessage, cachedSystem } from "./anthropic.js";
 import { facts } from "./facts.js";
-import { MAILBOXES, SEQUENCES, asHtml, compose } from "./direct-outreach.js";
+import { MAILBOXES, SEQUENCES, asHtml, compose, sequenceAtStep } from "./direct-outreach.js";
 
 const TABLE = "prospector_outbox";
 const EMAILS = "prospector_outbox_emails";
@@ -103,7 +103,7 @@ export function exchange(row, now = new Date()) {
   let subject = "";
   (row.thread || []).forEach((sent, i) => {
     if (sent.at > stamp) return;
-    const composed = compose({ ...row, subject }, i);
+    const composed = compose({ ...row, subject, sequence: sequenceAtStep(row, i) }, i);
     if (composed.problem) return;
     if (i === 0) subject = composed.subject;
     out.push({ from: "us", at: sent.at, subject: composed.subject, text: composed.text });
