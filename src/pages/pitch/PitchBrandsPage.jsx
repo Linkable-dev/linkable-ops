@@ -334,6 +334,8 @@ export default function PitchBrandsPage() {
         )}
       </Card>
 
+      <BrandReviewCard onChanged={loadBrands} />
+
       {error && <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 8, background: "#FEF2F2", color: "#B91C1C", fontSize: 13, display: "flex", justifyContent: "space-between" }}><span>{error}</span><button onClick={() => setError(null)} style={{ ...link, border: "none", padding: 0 }}>dismiss</button></div>}
       {notice && <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 8, background: t.surfaceAlt, color: t.textMid, fontSize: 13, display: "flex", justifyContent: "space-between" }}><span>{notice}</span><button onClick={() => setNotice(null)} style={{ ...link, border: "none", padding: 0 }}>dismiss</button></div>}
 
@@ -458,5 +460,113 @@ function EditBrandModal({ brand, categoryOptions, onClose, onSaved }) {
         <Btn size="sm" loading={saving} disabled={saving} onClick={save}>Save</Btn>
       </div>
     </Modal>
+  );
+}
+
+// Discover's brand check (main app QA 146-148): brands to pitch that failed it
+// wait here instead of going on creator Discover. Approve anyway lists one,
+// Reject keeps it off, Check again sends it back to the check after an edit
+// or new photos (Edit and Set product photos live in the table below and on
+// Signals). Paged on the server, one status at a time.
+const REVIEW_PAGE = 10;
+const REVIEW_TABS = [
+  { key: "failed", label: "Needs review" },
+  { key: "pending", label: "Waiting for the check" },
+  { key: "rejected", label: "Rejected" },
+  { key: "approved", label: "Approved anyway" },
+];
+const REVIEW_REASON = {
+  offer: "No clear offer",
+  website: "No website",
+  image: "No picture of what it sells",
+  description: "No clean description",
+};
+
+function BrandReviewCard({ onChanged }) {
+  const { theme: t } = useTheme();
+  const [status, setStatus] = useState("failed");
+  const [offset, setOffset] = useState(0);
+  const [data, setData] = useState({ items: [], total: 0, totals: {}, available: true });
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await api.getPitchBrandReview({ status, limit: REVIEW_PAGE, offset });
+      setData(r);
+      setError(null);
+    } catch (e) { setError(e.message); }
+    finally { setLoading(false); }
+  }, [status, offset]);
+  useEffect(() => { load(); }, [load]);
+
+  const act = async (b, action) => {
+    setBusy(`${b.id}:${action}`);
+    try {
+      await api.reviewPitchBrand(b.id, action);
+      await load();
+      onChanged?.();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(null); }
+  };
+
+  if (!data.available) return null;
+  const pageEnd = Math.min(offset + REVIEW_PAGE, data.total);
+  return (
+    <Card style={{ marginBottom: 16 }}>
+      <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 4 }}>Brand check</div>
+      <div style={{ fontSize: 13, color: t.textMid, marginBottom: 12 }}>
+        A brand goes on creator Discover only with a clear offer, its own website, a picture of what it sells and a clean description. These didn&apos;t pass. Approve one to list it anyway, or Reject it to keep it off.
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
+        {REVIEW_TABS.map((tab) => (
+          <Btn key={tab.key} size="sm" variant={status === tab.key ? "solid" : "secondary"}
+            onClick={() => { setStatus(tab.key); setOffset(0); }}>
+            {tab.label}{data.totals?.[tab.key] ? ` · ${data.totals[tab.key]}` : ""}
+          </Btn>
+        ))}
+      </div>
+      {error && <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 8, background: "#FEF2F2", color: "#B91C1C", fontSize: 13 }}>{error}</div>}
+      {loading && <SkeletonListRows rows={3} avatar={{ size: 56, radius: 8 }} lines={[["35%", 13], ["70%", 11]]} action={{ width: 180, height: 28 }} padding="10px 0" gap={12} lastDivider />}
+      {!loading && data.items.length === 0 && <div style={{ fontSize: 13, color: t.textMuted, padding: "8px 0" }}>Nothing here.</div>}
+      {!loading && data.items.map((b) => (
+        <div key={b.id} style={{ display: "flex", gap: 12, alignItems: "flex-start", padding: "10px 0", borderBottom: `1px solid ${t.border}` }}>
+          {b.cover
+            ? <img src={b.cover} alt="" style={{ width: 56, height: 56, borderRadius: 8, objectFit: "cover", flexShrink: 0, background: t.surfaceAlt }} />
+            : <div style={{ width: 56, height: 56, borderRadius: 8, background: t.surfaceAlt, flexShrink: 0 }} />}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <Logo src={b.logo_url} name={b.name} size={20} />
+              <span style={{ fontWeight: 600 }}>{b.name}</span>
+              {b.domain && <a href={`https://${b.domain}`} target="_blank" rel="noopener noreferrer" style={{ fontSize: 12, color: t.textMuted, textDecoration: "none" }}>{b.domain}</a>}
+              <span style={{ fontSize: 12, color: t.textMuted }}>{SOURCE_LABEL[b.source] || b.source}</span>
+              {(b.quality_reasons || []).map((r) => <Tag key={r} color="#B45309">{REVIEW_REASON[r] || r}</Tag>)}
+            </div>
+            {b.quality_detail && <div style={{ fontSize: 12, color: t.textMid, marginTop: 4 }}>{b.quality_detail}</div>}
+            {b.description && <div style={{ fontSize: 12, color: t.textMuted, marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.description}</div>}
+            <div style={{ fontSize: 11, color: t.textMuted, marginTop: 4 }}>
+              {b.quality_checked_at ? `Checked ${friendlyDate(b.quality_checked_at)}` : `Added ${friendlyDate(b.created)}`}
+              {b.quality_reviewed_by ? ` · ${b.quality_status === "pending" ? "sent back" : b.quality_status} by ${b.quality_reviewed_by}` : ""}
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+            {b.quality_status !== "approved" && <Btn size="sm" loading={busy === `${b.id}:approve`} disabled={!!busy} onClick={() => act(b, "approve")}>Approve anyway</Btn>}
+            {b.quality_status !== "rejected" && <Btn size="sm" variant="secondary" loading={busy === `${b.id}:reject`} disabled={!!busy} onClick={() => act(b, "reject")}>Reject</Btn>}
+            {b.quality_status !== "pending" && <Btn size="sm" variant="outline" loading={busy === `${b.id}:recheck`} disabled={!!busy} onClick={() => act(b, "recheck")}>Check again</Btn>}
+          </div>
+        </div>
+      ))}
+      {data.total > REVIEW_PAGE && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, fontSize: 12, color: t.textMuted }}>
+          <span>{`${offset + 1}–${pageEnd} of ${data.total}`}</span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <Btn size="sm" variant="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - REVIEW_PAGE))}>Previous</Btn>
+            <Btn size="sm" variant="secondary" disabled={pageEnd >= data.total} onClick={() => setOffset(offset + REVIEW_PAGE)}>Next</Btn>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { cloudSqlQuery } from "../lib/cloudsql.js";
+import { signedUrl } from "../lib/gcs.js";
 import { parseColumnFilters, filterConditions, orderBySql, textFilter, numberFilter, dateFilter } from "../lib/tableQuery.js";
 
 // Pitch brands: the external brands creators can pitch from Discover.
@@ -81,7 +82,41 @@ const BRAND_COLUMNS = `
   b.latest_product_title, b.latest_product_at, b.program_kind, b.description,
   (b.linkable_brand_user_id IS NOT NULL) AS on_linkable`;
 
-export function pitchBrandsRoutes({ query = cloudSqlQuery } = {}) {
+// Discover's brand check (main app QA 146-148, services/pitch_brand_quality.go):
+// a brand to pitch goes on creator Discover only once it has a clear offer,
+// its own website, a picture of what it sells and a clean description. The
+// ones that failed wait here for a person: Approve anyway lists it, Reject
+// keeps it off, Check again sends it back to the check (after an edit or new
+// photos). The review list is the brands with that status, paged here.
+export const REVIEW_STATUSES = {
+  failed: "Needs review",
+  pending: "Waiting for the check",
+  rejected: "Rejected",
+  approved: "Approved anyway",
+};
+const REVIEW_ACTIONS = {
+  approve: `quality_status = 'approved', quality_reviewed_by = $2, quality_reviewed_at = current_timestamp`,
+  reject: `quality_status = 'rejected', quality_reviewed_by = $2, quality_reviewed_at = current_timestamp`,
+  // The model's offer is asked again: ops may have fixed what it read.
+  recheck: `quality_status = 'pending', quality_offer = '', quality_offer_what = '', quality_tries = 0,
+            quality_retry_at = NULL, quality_claimed_at = NULL, quality_reviewed_by = $2, quality_reviewed_at = current_timestamp`,
+};
+const REVIEW_COLUMNS = `
+  b.id, b.name, b.domain, b.source, b.description, b.logo_url, b.category, b.country, b.created,
+  coalesce(nullif(b.hero_image, ''), b.images[1], '') AS cover,
+  b.quality_status, b.quality_reasons, b.quality_detail, b.quality_offer, b.quality_offer_what,
+  b.quality_checked_at, b.quality_reviewed_by, b.quality_reviewed_at`;
+const notChecked = "This database doesn't have the brand check yet, so there is nothing to review.";
+
+// Our own copies of brand pictures (pitch/brands/..., pitch/signals/...) are
+// private: signed for the page. Any other address is shown as it is.
+async function withCover(row, target, sign) {
+  const cover = row.cover || "";
+  if (!cover || /^https?:\/\//.test(cover)) return row;
+  return { ...row, cover: (await sign(cover, 3600, target)) || "" };
+}
+
+export function pitchBrandsRoutes({ query = cloudSqlQuery, sign = signedUrl } = {}) {
   const router = Router();
 
   router.get("/categories", (_req, res) => {
@@ -106,6 +141,53 @@ export function pitchBrandsRoutes({ query = cloudSqlQuery } = {}) {
       res.json({ available: true, items: rows, total: count.rows[0]?.n ?? 0 });
     } catch (e) {
       if (notPromoted(e)) return res.json({ available: false, items: [], total: 0 });
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // GET /api/pitch-brands/review?status=failed&limit=&offset=
+  // One status's brands, latest check first, and how many each status has.
+  router.get("/review", async (req, res) => {
+    const status = REVIEW_STATUSES[req.query.status] ? req.query.status : "failed";
+    const limit = Math.min(Math.max(parseInt(req.query.limit) || 10, 1), 50);
+    const offset = Math.max(parseInt(req.query.offset) || 0, 0);
+    const where = `b.${ND} AND b.linkable_brand_user_id IS NULL AND b.name <> ''`;
+    try {
+      const [list, counts] = await Promise.all([
+        query(
+          `SELECT ${REVIEW_COLUMNS} FROM pitch_brands b WHERE ${where} AND b.quality_status = $1
+            ORDER BY coalesce(b.quality_checked_at, b.created) DESC, b.id LIMIT $2 OFFSET $3`,
+          [status, limit, offset],
+        ),
+        query(`SELECT b.quality_status AS status, count(*)::int AS n FROM pitch_brands b
+                WHERE ${where} AND b.quality_status = ANY($1::text[]) GROUP BY 1`, [Object.keys(REVIEW_STATUSES)]),
+      ]);
+      const totals = Object.fromEntries(Object.keys(REVIEW_STATUSES).map((k) => [k, 0]));
+      for (const r of counts.rows) totals[r.status] = r.n;
+      const items = await Promise.all(list.rows.map((r) => withCover(r, req.dbTarget, sign)));
+      res.json({ available: true, status, items, total: totals[status], totals });
+    } catch (e) {
+      if (notPromoted(e)) return res.json({ available: false, status, items: [], total: 0, totals: {} });
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // POST /api/pitch-brands/:id/review { action: approve | reject | recheck }
+  router.post("/:id/review", async (req, res) => {
+    if (!isUuid(req.params.id)) return res.status(404).json({ error: "That brand doesn't exist." });
+    const action = String(req.body?.action ?? "");
+    if (!REVIEW_ACTIONS[action]) return res.status(400).json({ error: "Pick Approve, Reject or Check again." });
+    try {
+      const { rows } = await query(
+        `UPDATE pitch_brands b SET ${REVIEW_ACTIONS[action]}, updated = current_timestamp
+          WHERE b.id = $1 AND b.${ND} AND b.linkable_brand_user_id IS NULL RETURNING ${REVIEW_COLUMNS}`,
+        [req.params.id, req.admin?.email || "ops"],
+      );
+      if (!rows.length) return res.status(404).json({ error: "That brand doesn't exist any more." });
+      console.log(`[pitch-brand] review admin=${req.admin?.email} db=${req.dbTarget} id=${req.params.id} action=${action}`);
+      res.json({ brand: await withCover(rows[0], req.dbTarget, sign) });
+    } catch (e) {
+      if (notPromoted(e)) return res.status(409).json({ error: notChecked });
       res.status(500).json({ error: e.message });
     }
   });
