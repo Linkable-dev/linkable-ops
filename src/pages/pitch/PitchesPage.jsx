@@ -14,7 +14,7 @@ import {
 import { HelpList, HelpTip } from "../../components/gtm/QueueParts";
 import { Avatar, Logo, Who, StatTile, Banner } from "../../components/pitch/PitchParts";
 import { PitchDetailModal } from "../../components/pitch/PitchDetailModal";
-import { pitchStatus, STATUS_OPTIONS, CHANNEL_LABEL, CHANNEL_OPTIONS } from "../../components/pitch/pitchLabels";
+import { pitchStatus, STATUS_OPTIONS, CHANNEL_LABEL, CHANNEL_OPTIONS, SET_CONTACT_HINT } from "../../components/pitch/pitchLabels";
 
 // Every pitch creators sent: who sent it, to which brand, to whom there,
 // how it went out and how far it got. A row opens the whole pitch.
@@ -224,6 +224,7 @@ export default function PitchesPage() {
         {summaryLoading ? <Skeleton width={460} height={12} /> : summary && <>
           Right now {now.in_review > 0 && <>{now.in_review} in review · </>}{now.sending} sending · {now.drafts} {now.drafts === 1 ? "draft" : "drafts"} waiting for their creator
           {now.no_contact > 0 && <> · <span style={{ color: t.danger }}>{now.no_contact} with no contact found</span></>}
+          {now.no_contact_yet > 0 && <> · <span style={{ color: t.warning }} title={SET_CONTACT_HINT}>{now.no_contact_yet} waiting for a contact (shown as sent)</span></>}
           {" "}· {now.weekly_creators} {now.weekly_creators === 1 ? "creator" : "creators"} on weekly picks
         </>}
       </div>
