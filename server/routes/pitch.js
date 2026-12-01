@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { cloudSqlQuery } from "../lib/cloudsql.js";
+import { pitchSendingClient } from "../lib/pitchSending.js";
 import { signedUrls } from "../lib/gcs.js";
 import { pitchReviewsClient } from "../lib/pitchReviews.js";
 import { pitchPartnersClient } from "../lib/pitchPartners.js";
@@ -343,8 +344,23 @@ const pageOf = (q, def = 25) => ({
   offset: Math.max(parseInt(q.offset) || 0, 0),
 });
 
-export function pitchRoutes({ query = cloudSqlQuery, sign = signedUrls, reviews = pitchReviewsClient, partners = pitchPartnersClient, signals = pitchSignalsClient } = {}) {
+export function pitchRoutes({ query = cloudSqlQuery, sign = signedUrls, reviews = pitchReviewsClient, partners = pitchPartnersClient, signals = pitchSignalsClient, sending = pitchSendingClient } = {}) {
   const router = Router();
+
+  // GET /api/pitch/sending — is pitch sending paused (on bounces), how many
+  // pitches wait, which addresses bounced. The banner on every ops page.
+  router.get("/sending", async (_req, res) => {
+    try {
+      res.json(await sending.status(query));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
+  // POST /api/pitch/sending/resume — the main app turns sending back on.
+  router.post("/sending/resume", async (req, res) => {
+    try {
+      res.json(await sending.resume({ admin: req.admin }, req.dbTarget));
+    } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  });
 
   // The In review queue (QA 112). Errors from the main app are its own
   // sentences (a failed automatic check says what to fix).
