@@ -209,6 +209,10 @@ export const api = {
   updatePitchBrand: (id, data) => request(`/pitch-brands/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   removePitchBrand: (id) => request(`/pitch-brands/${id}`, { method: "DELETE" }),
   refreshPitchBrand: (id) => request(`/pitch-brands/${id}/refresh`, { method: "POST" }),
+  // Discover's brand check (main app QA 147): the review list and its actions.
+  getPitchBrandReview: ({ status = "failed", limit = 10, offset = 0 } = {}) =>
+    request(`/pitch-brands/review?${new URLSearchParams({ status, limit, offset })}`),
+  reviewPitchBrand: (id, action) => request(`/pitch-brands/${id}/review`, { method: "POST", body: JSON.stringify({ action }) }),
   addPitchBrand: (data, dbTarget) =>
     request("/pitch-brands/requests", { method: "POST", body: JSON.stringify(data), dbTarget }),
   // Pitch: every pitch creators sent and what came of it, and the creators

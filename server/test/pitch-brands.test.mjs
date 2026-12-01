@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import express from "express";
 import { pitchBrandsRoutes } from "../routes/pitch-brands.js";
 
-async function serve(t, query) {
+async function serve(t, query, sign = async (name) => `https://signed.example/${name}`) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => { req.admin = { email: "pitch-test@example.com" }; req.dbTarget = "dev"; next(); });
-  app.use(pitchBrandsRoutes({ query }));
+  app.use(pitchBrandsRoutes({ query, sign }));
   const server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   return async (path, method = "GET", body) => {
@@ -155,4 +155,53 @@ test("a database without category_source still takes the edit", async (t) => {
   assert.equal(updates.length, 2);
   assert.doesNotMatch(updates[1].sql, /category_source/);
   assert.match(updates[1].sql, /category = \$2/);
+});
+
+// Discover's brand check (main app QA 147): the review list and its actions.
+test("the review list pages one status, with counts and signed covers", async (t) => {
+  const seen = [];
+  const request = await serve(t, async (sql, params) => {
+    seen.push({ sql, params });
+    if (/GROUP BY/.test(sql)) return { rows: [{ status: "failed", n: 7 }, { status: "pending", n: 2 }] };
+    return { rows: [
+      { id: "b1", name: "Riverwood Farms", cover: "pitch/brands/b1/0.jpg", quality_reasons: ["offer", "image"] },
+      { id: "b2", name: "Candles", cover: "https://cdn.shopify.com/x.jpg", quality_reasons: ["description"] },
+    ] };
+  });
+  const r = await request("/review?status=failed&limit=10&offset=10");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.total, 7);
+  assert.deepEqual(r.body.totals, { failed: 7, pending: 2, rejected: 0, approved: 0 });
+  assert.equal(r.body.items[0].cover, "https://signed.example/pitch/brands/b1/0.jpg");
+  assert.equal(r.body.items[1].cover, "https://cdn.shopify.com/x.jpg");
+  assert.deepEqual(seen[0].params, ["failed", 10, 10]);
+  // An unknown status is the review list itself.
+  await request("/review?status=deleted");
+  assert.equal(seen.at(-2).params[0], "failed");
+});
+
+test("approve, reject and check again write who did it; anything else is refused", async (t) => {
+  const seen = [];
+  const request = await serve(t, async (sql, params) => {
+    seen.push({ sql, params });
+    return { rows: [{ id: params[0], name: "Riverwood Farms", cover: "", quality_status: "approved" }] };
+  });
+  const id = "37301385-2e14-4a75-94cf-5056dd3a77c0";
+  for (const [action, set] of [["approve", "'approved'"], ["reject", "'rejected'"], ["recheck", "'pending'"]]) {
+    const r = await request(`/${id}/review`, "POST", { action });
+    assert.equal(r.status, 200, action);
+    assert.ok(seen.at(-1).sql.includes(`quality_status = ${set}`), action);
+    assert.deepEqual(seen.at(-1).params, [id, "pitch-test@example.com"]);
+  }
+  const bad = await request(`/${id}/review`, "POST", { action: "delete" });
+  assert.equal(bad.status, 400);
+  assert.ok(!bad.body.error.includes(":"), bad.body.error);
+});
+
+test("a database without the check says so instead of failing", async (t) => {
+  const request = await serve(t, async () => { throw Object.assign(new Error("missing"), { code: "42703" }); });
+  assert.equal((await request("/review")).body.available, false);
+  const w = await request("/37301385-2e14-4a75-94cf-5056dd3a77c0/review", "POST", { action: "approve" });
+  assert.equal(w.status, 409);
+  assert.ok(!w.body.error.includes(":"), w.body.error);
 });
