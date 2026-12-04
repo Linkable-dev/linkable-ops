@@ -605,6 +605,10 @@ function CreatorTable({ theme, mode, creators, loading, busyLinkId, onBrandVisib
         style={{ marginTop: 10 }}
         columns={[
           { key: "creator", label: "Creator", kind: "text" },
+          { key: "followers", label: "Followers", kind: "num" },
+          { key: "engagement", label: "Engagement", kind: "num" },
+          { key: "country", label: "Country", kind: "text" },
+          { key: "who", label: "Gender · age", kind: "text" },
           { key: "source", label: "Source", kind: "pill" },
           { key: "status", label: "Status", kind: "pill" },
           { key: "sample", label: "Sample status", kind: "text" },
@@ -628,6 +632,10 @@ function CreatorTable({ theme, mode, creators, loading, busyLinkId, onBrandVisib
         <thead>
           <tr style={{ color: theme.textMuted, textAlign: "left" }}>
             <Th theme={theme} sub>Creator</Th>
+            <Th theme={theme} sub num>Followers</Th>
+            <Th theme={theme} sub num>Engagement</Th>
+            <Th theme={theme} sub>Country</Th>
+            <Th theme={theme} sub>Gender · age</Th>
             <Th theme={theme} sub>Source</Th>
             <Th theme={theme} sub>Status</Th>
             <Th theme={theme} sub>Sample status</Th>
@@ -649,6 +657,13 @@ function CreatorTable({ theme, mode, creators, loading, busyLinkId, onBrandVisib
                     )}
                   </span>
                 </div>
+              </Td>
+              {/* Key stats (Luca, 4 Dec 2026): Instagram followers and engagement, where she is, who she is. */}
+              <Td theme={theme} num style={{ whiteSpace: "nowrap" }}>{cr.followers ? compactCount(cr.followers) : <Dash theme={theme} />}</Td>
+              <Td theme={theme} num style={{ whiteSpace: "nowrap" }}>{cr.engagement ? `${cr.engagement.toFixed(1)}%` : <Dash theme={theme} />}</Td>
+              <Td theme={theme} style={{ whiteSpace: "nowrap" }}>{cr.country || <Dash theme={theme} />}</Td>
+              <Td theme={theme} style={{ whiteSpace: "nowrap" }}>
+                {cr.gender || cr.age ? [cr.gender, cr.age].filter(Boolean).join(" · ") : <Dash theme={theme} />}
               </Td>
               <Td theme={theme}><SourceBadge theme={theme} source={cr.source} /></Td>
               <Td theme={theme}><StatusPill theme={theme} mode={mode} status={cr.status} /></Td>
@@ -679,6 +694,17 @@ function CreatorTable({ theme, mode, creators, loading, busyLinkId, onBrandVisib
       </table>
     </div>
   );
+}
+
+function Dash({ theme }) {
+  return <span style={{ color: theme.textMuted }}>—</span>;
+}
+
+// 49705 → "49.7k", 1250000 → "1.3M".
+function compactCount(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, "")}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 1e5 ? 0 : 1).replace(/\.0$/, "")}k`;
+  return String(n);
 }
 
 function StageFunnel({ theme, mode, creators }) {
