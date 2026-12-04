@@ -9,6 +9,7 @@ import { useConfirm } from "../components/ui/ConfirmDialog";
 import { SkeletonTableRows, SkeletonTable, SkeletonPills } from "../components/ui/Skeleton";
 import { useColumnWidths, useColumnOrder, ResizeHandle, DragHandle, ColumnFilter, fitWidths } from "../components/table/tableTools";
 import CreatorMatchesModal from "../components/campaigns/CreatorMatchesModal";
+import { Avatar } from "../components/pitch/PitchParts";
 
 const STATUS_COLORS = {
   Rejected:          { bg: "#FEE2E2", fg: "#991B1B", bgDark: "#3F1313", fgDark: "#FCA5A5" },
@@ -20,6 +21,7 @@ const STATUS_COLORS = {
   Shipped:           { bg: "#E0E7FF", fg: "#3730A3", bgDark: "#1E1B47", fgDark: "#A5B4FC" },
   Posted:            { bg: "#FCE7F3", fg: "#9D174D", bgDark: "#3F0F26", fgDark: "#F9A8D4" },
   Sold:              { bg: "#D1FAE5", fg: "#065F46", bgDark: "#0E2E22", fgDark: "#6EE7B7" },
+  "Hidden from brand": { bg: "#F3F4F6", fg: "#4B5563", bgDark: "#1F2937", fgDark: "#9CA3AF" },
 };
 
 const STAGES = ["Invited", "Applied", "Accepted", "Sample Accepted", "Shipped", "Sold"];
@@ -307,6 +309,46 @@ export default function CampaignsOpsPage() {
     }
   };
 
+  // "Hide from brand" asks first (the application leaves the brand's
+  // Applicants at once); "Show to brand" is the undo, so it doesn't.
+  const [brandBusy, setBrandBusy] = useState(null);
+  const handleBrandVisibility = async (campaign, cr) => {
+    const hide = !cr.hidden_from_brand;
+    const who = cr.instagram_username ? `@${cr.instagram_username}` : cr.creator_name || "This creator";
+    if (hide) {
+      const ok = await ask({
+        title: "Hide this application from the brand?",
+        body: `${who}’s application to ${campaign.campaign_name || "this campaign"} leaves the brand’s Applicants, counts and emails. The creator still sees it as sent and isn’t told. You can show it again at any time.`,
+        confirmLabel: "Hide from brand",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setActionError("");
+    setBrandBusy(cr.link_id);
+    try {
+      const res = await api.setApplicationBrandHidden(campaign.id, cr.link_id, hide);
+      setCreatorsById((prev) => {
+        const list = prev[campaign.id];
+        if (!Array.isArray(list)) return prev;
+        return {
+          ...prev,
+          [campaign.id]: list.map((r) => (r.link_id === cr.link_id
+            ? { ...r, hidden_from_brand: res.hidden_from_brand, status: res.hidden_from_brand ? "Hidden from brand" : "Applied" }
+            : r)),
+        };
+      });
+      // The campaign's Applied count is what the brand sees.
+      setCampaigns((rows) => rows.map((r) => (r.id === campaign.id
+        ? { ...r, creators_applied: Math.max(0, Number(r.creators_applied || 0) + (res.hidden_from_brand ? -1 : 1)) }
+        : r)));
+    } catch (e) {
+      setActionError(`${who}: ${e.message}`);
+    } finally {
+      setBrandBusy(null);
+    }
+  };
+
   // Quick-filter chips are applied server-side (see QUICK_FILTERS in ops.js), so the
   // total, the pager and the empty state all describe the filtered set.
   const filtered = campaigns;
@@ -441,6 +483,8 @@ export default function CampaignsOpsPage() {
                             mode={mode}
                             creators={creatorsById[c.id]}
                             loading={creatorsLoading && !creatorsById[c.id]}
+                            busyLinkId={brandBusy}
+                            onBrandVisibility={(cr) => handleBrandVisibility(c, cr)}
                           />
                         </td>
                       </tr>
@@ -548,7 +592,7 @@ function BottleneckBadge({ theme, mode, label, tone }) {
   );
 }
 
-function CreatorTable({ theme, mode, creators, loading }) {
+function CreatorTable({ theme, mode, creators, loading, busyLinkId, onBrandVisibility }) {
   if (loading) return (
     // Stage funnel pills, then the same six-column creator table.
     <div style={{ padding: "12px 16px 16px" }}>
@@ -566,6 +610,7 @@ function CreatorTable({ theme, mode, creators, loading }) {
           { key: "sample", label: "Sample status", kind: "text" },
           { key: "clicks", label: "Clicks", kind: "num" },
           { key: "sales", label: "Sales", kind: "num" },
+          { key: "actions", label: "Actions", kind: "text" },
         ]}
       />
     </div>
@@ -588,22 +633,46 @@ function CreatorTable({ theme, mode, creators, loading }) {
             <Th theme={theme} sub>Sample status</Th>
             <Th theme={theme} sub num>Clicks</Th>
             <Th theme={theme} sub num>Sales</Th>
+            <Th theme={theme} sub>Actions</Th>
           </tr>
         </thead>
         <tbody>
           {creators.map((cr) => (
             <tr key={cr.link_id} style={{ borderTop: `1px solid ${theme.border}` }}>
-              <Td theme={theme} style={{ color: theme.text, fontWeight: 500 }}>
-                {cr.creator_name}
-                {cr.instagram_username && (
-                  <span style={{ marginLeft: 6, color: theme.textMuted, fontWeight: 400 }}>@{cr.instagram_username}</span>
-                )}
+              <Td theme={theme} style={{ color: theme.text, fontWeight: 500, verticalAlign: "middle" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+                  <Avatar src={cr.creator_avatar} name={cr.creator_name} size={28} />
+                  <span style={{ minWidth: 0 }}>
+                    {cr.creator_name}
+                    {cr.instagram_username && (
+                      <span style={{ marginLeft: 6, color: theme.textMuted, fontWeight: 400 }}>@{cr.instagram_username}</span>
+                    )}
+                  </span>
+                </div>
               </Td>
               <Td theme={theme}><SourceBadge theme={theme} source={cr.source} /></Td>
               <Td theme={theme}><StatusPill theme={theme} mode={mode} status={cr.status} /></Td>
               <Td theme={theme}>{cr.source === "external" ? <span style={{ color: theme.textMuted }}>—</span> : <SampleStatus theme={theme} v={cr.sample_request_status} />}</Td>
               <Td theme={theme} num>{cr.source === "external" ? <span style={{ color: theme.textMuted }}>—</span> : friendlyNumber(cr.clicks)}</Td>
               <Td theme={theme} num style={{ fontWeight: cr.sales > 0 ? 600 : 400, color: cr.sales > 0 ? theme.text : theme.textMuted }}>{cr.source === "external" ? "—" : friendlyNumber(cr.sales)}</Td>
+              {/* Header left, the button grouped right, the column hugging it. */}
+              <Td theme={theme} style={{ width: 1, whiteSpace: "nowrap", verticalAlign: "middle" }}>
+                {cr.can_hide_from_brand && (
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
+                    <Btn
+                      size="sm"
+                      variant={cr.hidden_from_brand ? "solid" : "secondary"}
+                      loading={busyLinkId === cr.link_id}
+                      onClick={(e) => { e.stopPropagation(); onBrandVisibility(cr); }}
+                      title={cr.hidden_from_brand
+                        ? "Put this application back in the brand’s Applicants"
+                        : "Take this application out of the brand’s Applicants. The creator isn’t told."}
+                    >
+                      {cr.hidden_from_brand ? "Show to brand" : "Hide from brand"}
+                    </Btn>
+                  </div>
+                )}
+              </Td>
             </tr>
           ))}
         </tbody>
@@ -617,7 +686,10 @@ function StageFunnel({ theme, mode, creators }) {
   // External (email-invited, not-yet-Linkable) creators count in every stage like
   // everyone else; we track their share separately just for the footnote.
   const ext = { Invited: 0, Applied: 0 };
+  let hidden = 0;
   for (const c of creators) {
+    // Hidden from the brand: not waiting on it, so outside the funnel.
+    if (c.status === "Hidden from brand") { hidden += 1; continue; }
     // Invited (brand-initiated) and Applied (creator-initiated) are parallel sources;
     // a creator is in exactly one. Both converge at Accepted, which the linear funnel
     // continues from.
@@ -658,6 +730,7 @@ function StageFunnel({ theme, mode, creators }) {
     ...(ext.Invited > 0 ? [{ key: "ext-inv", label: "Awaiting creator (external)", title: "Invited by email; not a Linkable user yet", count: ext.Invited, style: extPillStyle("Invited") }] : []),
     { key: "app",     label: "Awaiting brand", title: "Creator applied, or answered an invite; waiting on the brand to accept or reject", count: counts.Applied - ext.Applied, style: pillStyle("Applied") },
     ...(ext.Applied > 0 ? [{ key: "ext-app", label: "Awaiting brand (external)", title: "External creator responded; waiting on the brand", count: ext.Applied, style: extPillStyle("Applied") }] : []),
+    ...(hidden > 0 ? [{ key: "hidden", label: "Hidden from brand", title: "Applications the brand never sees: outside the campaign's requirements, or hidden by an admin", count: hidden, style: pillStyle("Hidden from brand") }] : []),
   ];
 
   return (
