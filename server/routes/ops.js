@@ -3,6 +3,7 @@ import { cloudSqlQuery } from "../lib/cloudsql.js";
 import { parseColumnFilters, filterConditions, textFilter, numberFilter } from "../lib/tableQuery.js";
 import { creatorMatches } from "../lib/campaign-matchmaking.js";
 import { setCampaignHidden } from "../lib/campaignVisibility.js";
+import { signedUrls } from "../lib/gcs.js";
 
 // Link status enum (from main proto):
 //   0=unset
@@ -18,6 +19,27 @@ const LINK_INVITED = 1;
 const LINK_APPLIED = 2;
 const LINK_REJECTED = 4;
 const LINK_ENDED = 5;
+// 6 = held: an application the brand never sees (main app
+// services/campaign_requirements.go, 4 Dec 2026). Made by the main app when
+// the creator is outside the campaign's countries or follower range, or by
+// an admin here with "Hide from brand".
+const LINK_HELD = 6;
+
+// The bucket object name in an influencers.instagram_profile_image, or "".
+const storageKey = (v) => (String(v || "").startsWith("influencer/profile/image/") ? String(v) : "");
+
+// Each creator's picture, signed: their own upload, then the stored Instagram
+// picture; a plain URL is passed through (the page falls back to an initial
+// when it has expired).
+async function withAvatars(rows, sign) {
+  const keys = rows.map((r) => r.profile_pic_name || storageKey(r.instagram_profile_image));
+  const signed = keys.some(Boolean) ? await sign(keys).catch(() => keys.map(() => null)) : keys.map(() => null);
+  return rows.map((r, n) => {
+    const { profile_pic_name: _pic, instagram_profile_image: ig, ...rest } = r;
+    const url = /^https?:\/\//.test(ig || "") ? ig : "";
+    return { ...rest, creator_avatar: signed[n] || url || "" };
+  });
+}
 
 // Quick-filter chips (server-side so totals, paging and the empty state stay honest).
 // creators_accepted includes external creators, who never get a sample shipped, so
@@ -59,7 +81,7 @@ const ENRICHED_FILTERS = {
 
 // `query` and `visibility` are injectable for the tests; the defaults are
 // the main app's Cloud SQL and its SetCampaignOpsHidden RPC.
-export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: setCampaignHidden } } = {}) {
+export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: setCampaignHidden }, sign = signedUrls } = {}) {
   const router = Router();
 
   // GET /api/ops/campaigns?limit=&offset=&search=&sortBy=&sortDir=
@@ -325,6 +347,39 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
     }
   });
 
+  // POST /api/ops/campaigns/:id/applications/:linkId/brand-visibility { hidden: true|false }
+  // "Hide from brand" / "Show to brand" on one application (Luca, 4 Dec
+  // 2026). Hidden, the application is held (status 6): it leaves the brand's
+  // Applicants, counts and emails, and the creator still sees it as sent.
+  // Only an application waiting on the brand can be hidden, and only a held
+  // one shown again; anything else has moved on and is left alone.
+  router.post("/campaigns/:id/applications/:linkId/brand-visibility", async (req, res) => {
+    try {
+      const { id, linkId } = req.params;
+      const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!UUID.test(id) || !UUID.test(linkId)) return res.status(404).json({ error: "We couldn’t find that application." });
+      const hidden = req.body?.hidden;
+      if (typeof hidden !== "boolean") return res.status(400).json({ error: "Say whether to hide the application or show it." });
+      const [from, to] = hidden ? [LINK_APPLIED, LINK_HELD] : [LINK_HELD, LINK_APPLIED];
+      const { rows } = await query(
+        `UPDATE links SET status = $3, updated = now()
+          WHERE id = $1 AND product_id = $2 AND deleted = '-infinity' AND status = $4
+          RETURNING id::text AS link_id, status AS link_status`,
+        [linkId, id, to, from],
+      );
+      if (rows.length === 0) {
+        return res.status(409).json({ error: hidden
+          ? "That application isn’t waiting on the brand any more, so there’s nothing to hide."
+          : "That application isn’t hidden any more." });
+      }
+      console.info("[ops] application brand visibility changed", { admin: req.admin?.email, linkId, productId: id, hidden, target: req.dbTarget });
+      res.json({ link_id: rows[0].link_id, hidden_from_brand: rows[0].link_status === LINK_HELD });
+    } catch (e) {
+      console.error("[ops/application-visibility]", e);
+      res.status(500).json({ error: "We couldn’t change that application. Try again." });
+    }
+  });
+
   // GET /api/ops/campaigns/:id/creators
   // One row per creator on a given product, with computed pipeline status.
   router.get("/campaigns/:id/creators", async (req, res) => {
@@ -344,7 +399,7 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
           SELECT DISTINCT ON (creator_key) *
           FROM nd
           ORDER BY creator_key,
-                   CASE status WHEN ${LINK_ACCEPTED} THEN 0 WHEN ${LINK_APPLIED} THEN 1 WHEN ${LINK_INVITED} THEN 2 ELSE 3 END,
+                   CASE status WHEN ${LINK_ACCEPTED} THEN 0 WHEN ${LINK_APPLIED} THEN 1 WHEN ${LINK_HELD} THEN 1 WHEN ${LINK_INVITED} THEN 2 ELSE 3 END,
                    created DESC NULLS LAST
         )
         SELECT
@@ -355,13 +410,19 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
           COALESCE(NULLIF(TRIM(CONCAT_WS(' ', i.first_name, i.last_name)), ''),
                    i.instagram_username, i.username, 'Unknown creator')                                       AS creator_name,
           i.instagram_username                                                                                AS instagram_username,
+          i.profile_pic_name,
+          i.instagram_profile_image,
           sr_latest.status                                                                                    AS sample_request_status,
           (SELECT COUNT(*) FROM orders o JOIN nd l2 ON l2.id = o.link_id
             WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "o.deleted")})                  AS sales,
           (SELECT COALESCE(SUM(o.shopify_amount), 0) FROM orders o JOIN nd l2 ON l2.id = o.link_id
             WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "o.deleted")})                  AS revenue
         FROM best b
-        LEFT JOIN influencers i ON i.user_id = b.influencer_user_id
+        LEFT JOIN LATERAL (
+          SELECT first_name, last_name, instagram_username, username, profile_pic_name, instagram_profile_image
+            FROM influencers WHERE user_id = b.influencer_user_id AND deleted = '-infinity'
+           ORDER BY created DESC LIMIT 1
+        ) i ON true
         LEFT JOIN LATERAL (
           SELECT sr.status
           FROM sample_requests sr
@@ -399,10 +460,15 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
         else if (r.link_status === LINK_INVITED) status = "Invited";
         else if (r.link_status === LINK_REJECTED) status = "Rejected";
         else if (r.link_status === LINK_ENDED) status = "Ended";
+        else if (r.link_status === LINK_HELD) status = "Hidden from brand";
         return {
           ...r,
           status,
           source: "platform",
+          // "Hide from brand" works on an application waiting on the brand;
+          // "Show to brand" undoes it.
+          hidden_from_brand: r.link_status === LINK_HELD,
+          can_hide_from_brand: r.link_status === LINK_APPLIED || r.link_status === LINK_HELD,
           // Kept for any consumer still reading the booleans:
           sample_requested: srStatus != null,
           sample_shipped: srStatus === "shipped",
@@ -428,7 +494,7 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
         };
       });
 
-      res.json([...result, ...extResult]);
+      res.json([...(await withAvatars(result, sign)), ...extResult.map((r) => ({ ...r, creator_avatar: "" }))]);
     } catch (e) {
       console.error("[ops/creators]", e);
       res.status(500).json({ error: e.message });

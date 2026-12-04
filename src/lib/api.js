@@ -196,6 +196,11 @@ export const api = {
   // app takes the campaign out of every list creators see, or puts it back.
   setCampaignDiscoverHidden: (id, hidden) =>
     request(`/ops/campaigns/${id}/discover`, { method: "POST", body: JSON.stringify({ hidden }) }),
+  // "Hide from brand" (hidden true) / "Show to brand" (false) on one
+  // application: held, it leaves the brand's Applicants; the creator still
+  // sees it as sent.
+  setApplicationBrandHidden: (campaignId, linkId, hidden) =>
+    request(`/ops/campaigns/${campaignId}/applications/${linkId}/brand-visibility`, { method: "POST", body: JSON.stringify({ hidden }) }),
 
   // Autopilot: the recruiting machine. Read-only about the AGENT — starting and
   // stopping one goes through the main app's console, which enforces the budget
