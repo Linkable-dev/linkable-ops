@@ -408,16 +408,25 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
     };
   }
 
-  // GET /api/ops/campaigns/:id/creators
-  // One row per creator on a given product, with computed pipeline status.
+  // GET /api/ops/campaigns/:id/creators?limit=&offset=
+  // One page of creators on a campaign, with computed pipeline status, plus
+  // the whole campaign's funnel counts and total, so the page and the counts
+  // agree however many creators there are (paged server-side, 4 Dec 2026).
+  //
+  // Platform creators come from links, one row per creator, not per link:
+  // creators can hold several links on the same campaign (re-invites,
+  // apply-after-invite). The row shows the most advanced link's status and
+  // aggregates clicks/sales/sample state across all their links. Creators
+  // invited by email and not on Linkable yet come from external_creator_links,
+  // which links can't see. Both are ordered together, newest first.
   router.get("/campaigns/:id/creators", async (req, res) => {
     try {
       const { id } = req.params;
-      // One row per creator, not per link: creators can hold several links on the
-      // same campaign (re-invites, apply-after-invite). We show the most advanced
-      // link's status and aggregate clicks/sales/sample state across all their
-      // links, so the funnel here matches the campaign-level aggregates exactly.
-      const { rows } = await query(`
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(404).json({ error: "We couldn’t find that campaign." });
+      const limit = Math.min(Math.max(parseInt(req.query.limit) || 25, 1), 100);
+      const offset = Math.max(parseInt(req.query.offset) || 0, 0);
+
+      const allRows = `
         WITH nd AS (
           SELECT l.*, COALESCE(l.influencer_user_id::text, l.id::text) AS creator_key
           FROM links l
@@ -429,115 +438,145 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
           ORDER BY creator_key,
                    CASE status WHEN ${LINK_ACCEPTED} THEN 0 WHEN ${LINK_APPLIED} THEN 1 WHEN ${LINK_HELD} THEN 1 WHEN ${LINK_INVITED} THEN 2 ELSE 3 END,
                    created DESC NULLS LAST
-        )
-        SELECT
-          b.id                                                                                               AS link_id,
-          b.influencer_user_id,
-          b.status                                                                                            AS link_status,
-          (SELECT COALESCE(SUM(l2.clicks_counter), 0) FROM nd l2 WHERE l2.creator_key = b.creator_key)        AS clicks,
-          COALESCE(NULLIF(TRIM(CONCAT_WS(' ', i.first_name, i.last_name)), ''),
-                   i.instagram_username, i.username, 'Unknown creator')                                       AS creator_name,
-          i.instagram_username                                                                                AS instagram_username,
-          i.profile_pic_name,
-          i.instagram_profile_image,
-          i.instagram_followers_count                                                                         AS followers_raw,
-          i.instagram_engagement_rate                                                                         AS engagement_raw,
-          COALESCE(NULLIF(i.location_country, ''), i.country)                                                 AS country_raw,
-          i.gender                                                                                            AS gender_raw,
-          i.date_of_birth,
-          sr_latest.status                                                                                    AS sample_request_status,
-          (SELECT COUNT(*) FROM orders o JOIN nd l2 ON l2.id = o.link_id
-            WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "o.deleted")})                  AS sales,
-          (SELECT COALESCE(SUM(o.shopify_amount), 0) FROM orders o JOIN nd l2 ON l2.id = o.link_id
-            WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "o.deleted")})                  AS revenue
-        FROM best b
-        LEFT JOIN LATERAL (
-          SELECT first_name, last_name, instagram_username, username, profile_pic_name, instagram_profile_image,
-                 instagram_followers_count, instagram_engagement_rate, location_country, country, gender, date_of_birth
-            FROM influencers WHERE user_id = b.influencer_user_id AND deleted = '-infinity'
-           ORDER BY created DESC LIMIT 1
-        ) i ON true
-        LEFT JOIN LATERAL (
-          SELECT sr.status
-          FROM sample_requests sr
-          JOIN nd l2 ON l2.id = sr.link_id
-          WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "sr.deleted")}
-          ORDER BY sr.created DESC NULLS LAST
-          LIMIT 1
-        ) sr_latest ON true
-        ORDER BY b.created DESC NULLS LAST
-      `, [id]);
+        ),
+        platform AS (
+          SELECT
+            b.id::text                                                                                         AS link_id,
+            'platform'                                                                                         AS source,
+            b.created,
+            b.influencer_user_id,
+            b.status                                                                                           AS link_status,
+            (SELECT COALESCE(SUM(l2.clicks_counter), 0) FROM nd l2 WHERE l2.creator_key = b.creator_key)       AS clicks,
+            COALESCE(NULLIF(TRIM(CONCAT_WS(' ', i.first_name, i.last_name)), ''),
+                     i.instagram_username, i.username, 'Unknown creator')                                      AS creator_name,
+            i.instagram_username,
+            i.profile_pic_name,
+            i.instagram_profile_image,
+            i.instagram_followers_count                                                                        AS followers_raw,
+            i.instagram_engagement_rate                                                                        AS engagement_raw,
+            COALESCE(NULLIF(i.location_country, ''), i.country)                                                AS country_raw,
+            i.gender                                                                                           AS gender_raw,
+            i.date_of_birth,
+            sr_latest.status                                                                                   AS sample_request_status,
+            (SELECT COUNT(*) FROM orders o JOIN nd l2 ON l2.id = o.link_id
+              WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "o.deleted")})                 AS sales,
+            (SELECT COALESCE(SUM(o.shopify_amount), 0) FROM orders o JOIN nd l2 ON l2.id = o.link_id
+              WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "o.deleted")})                 AS revenue
+          FROM best b
+          LEFT JOIN LATERAL (
+            SELECT first_name, last_name, instagram_username, username, profile_pic_name, instagram_profile_image,
+                   instagram_followers_count, instagram_engagement_rate, location_country, country, gender, date_of_birth
+              FROM influencers WHERE user_id = b.influencer_user_id AND deleted = '-infinity'
+             ORDER BY created DESC LIMIT 1
+          ) i ON true
+          LEFT JOIN LATERAL (
+            SELECT sr.status
+            FROM sample_requests sr
+            JOIN nd l2 ON l2.id = sr.link_id
+            WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "sr.deleted")}
+            ORDER BY sr.created DESC NULLS LAST
+            LIMIT 1
+          ) sr_latest ON true
+        ),
+        external AS (
+          SELECT
+            ecl.id::text                                                                              AS link_id,
+            'external'                                                                                AS source,
+            ecl.created,
+            NULL::uuid                                                                                AS influencer_user_id,
+            ecl.status                                                                                AS link_status,
+            0::bigint                                                                                 AS clicks,
+            COALESCE(NULLIF(TRIM(CONCAT_WS(' ', ec.first_name, ec.last_name)), ''),
+                     ec.username, ec.instagram_username, 'Unknown creator')                           AS creator_name,
+            ec.instagram_username,
+            NULL::text                                                                                AS profile_pic_name,
+            ec.instagram_profile_image,
+            ec.instagram_followers_count                                                              AS followers_raw,
+            ec.instagram_engagement_rate                                                              AS engagement_raw,
+            ec.location_country                                                                       AS country_raw,
+            ec.gender                                                                                 AS gender_raw,
+            NULL::text                                                                                AS date_of_birth,
+            NULL::text                                                                                AS sample_request_status,
+            0::bigint                                                                                 AS sales,
+            0::numeric                                                                                AS revenue
+          FROM external_creator_links ecl
+          LEFT JOIN external_creators ec ON ec.id = ecl.external_creator_id
+          WHERE ecl.product_id = $1 AND ${ND.replace(/deleted/g, "ecl.deleted")}
+        ),
+        all_rows AS (
+          SELECT *,
+            -- The stage the row is shown in; the funnel counts the same thing.
+            CASE
+              WHEN sales > 0                         THEN 'Sold'
+              WHEN sample_request_status = 'shipped'  THEN 'Shipped'
+              WHEN sample_request_status = 'accepted' THEN 'Sample Accepted'
+              WHEN link_status = ${LINK_ACCEPTED}     THEN 'Accepted'
+              WHEN link_status = ${LINK_INVITED}      THEN 'Invited'
+              WHEN link_status = ${LINK_REJECTED}     THEN 'Rejected'
+              WHEN link_status = ${LINK_ENDED}        THEN 'Ended'
+              WHEN link_status = ${LINK_HELD} AND source = 'platform' THEN 'Hidden from brand'
+              ELSE 'Applied'
+            END AS status
+          FROM (SELECT * FROM platform UNION ALL SELECT * FROM external) u
+        )`;
 
-      // External creators (not yet Linkable users) invited to this campaign by
-      // email. They live in external_creator_links, which the links query above
-      // can't see; without this they'd be invisible in the ops view.
-      const { rows: extRows } = await query(`
-        SELECT
-          ecl.id                                                                                    AS link_id,
-          ecl.status                                                                                AS link_status,
-          COALESCE(NULLIF(TRIM(CONCAT_WS(' ', ec.first_name, ec.last_name)), ''),
-                   ec.username, ec.instagram_username, 'Unknown creator')                           AS creator_name,
-          ec.instagram_username                                                                     AS instagram_username,
-          ec.instagram_followers_count                                                              AS followers_raw,
-          ec.instagram_engagement_rate                                                              AS engagement_raw,
-          ec.location_country                                                                       AS country_raw,
-          ec.gender                                                                                 AS gender_raw
-        FROM external_creator_links ecl
-        LEFT JOIN external_creators ec ON ec.id = ecl.external_creator_id
-        WHERE ecl.product_id = $1 AND ${ND.replace(/deleted/g, "ecl.deleted")}
-        ORDER BY ecl.created DESC NULLS LAST
-      `, [id]);
+      const [{ rows }, { rows: counts }] = await Promise.all([
+        query(`${allRows}
+          SELECT * FROM all_rows
+          ORDER BY created DESC NULLS LAST, link_id
+          LIMIT $2 OFFSET $3`, [id, limit, offset]),
+        query(`${allRows}
+          SELECT source, status, COUNT(*)::int AS n FROM all_rows GROUP BY 1, 2`, [id]),
+      ]);
 
-      const result = rows.map((r) => {
+      const page = rows.map((r) => {
         const srStatus = r.sample_request_status; // 'pending' | 'accepted' | 'shipped' | other | null
-        let status = "Applied";
-        if (Number(r.sales) > 0) status = "Sold";
-        else if (srStatus === "shipped") status = "Shipped";
-        else if (srStatus === "accepted") status = "Sample Accepted";
-        else if (r.link_status === LINK_ACCEPTED) status = "Accepted";
-        else if (r.link_status === LINK_INVITED) status = "Invited";
-        else if (r.link_status === LINK_REJECTED) status = "Rejected";
-        else if (r.link_status === LINK_ENDED) status = "Ended";
-        else if (r.link_status === LINK_HELD) status = "Hidden from brand";
+        const platform = r.source === "platform";
         return {
           ...creatorStats(r),
-          status,
-          source: "platform",
+          clicks: Number(r.clicks),
+          sales: Number(r.sales),
+          revenue: Number(r.revenue),
           // "Hide from brand" works on an application waiting on the brand;
           // "Show to brand" undoes it.
-          hidden_from_brand: r.link_status === LINK_HELD,
-          can_hide_from_brand: r.link_status === LINK_APPLIED || r.link_status === LINK_HELD,
-          // Kept for any consumer still reading the booleans:
+          hidden_from_brand: platform && r.link_status === LINK_HELD,
+          can_hide_from_brand: platform && (r.link_status === LINK_APPLIED || r.link_status === LINK_HELD),
           sample_requested: srStatus != null,
           sample_shipped: srStatus === "shipped",
         };
       });
-
-      const extResult = extRows.map((r) => {
-        let status = "Applied";
-        if (r.link_status === LINK_ACCEPTED) status = "Accepted";
-        else if (r.link_status === LINK_INVITED) status = "Invited";
-        else if (r.link_status === LINK_REJECTED) status = "Rejected";
-        else if (r.link_status === LINK_ENDED) status = "Ended";
-        return {
-          ...creatorStats(r),
-          status,
-          source: "external",
-          clicks: 0,
-          sales: 0,
-          revenue: 0,
-          sample_request_status: null,
-          sample_requested: false,
-          sample_shipped: false,
-        };
+      res.json({
+        rows: await withAvatars(page, sign),
+        total: counts.reduce((s, c) => s + c.n, 0),
+        limit,
+        offset,
+        funnel: creatorFunnel(counts),
       });
-
-      res.json([...(await withAvatars(result, sign)), ...extResult.map((r) => ({ ...r, creator_avatar: "" }))]);
     } catch (e) {
       console.error("[ops/creators]", e);
-      res.status(500).json({ error: e.message });
+      res.status(500).json({ error: "We couldn’t load this campaign’s creators. Try again." });
     }
   });
+
+  // The funnel over every creator on the campaign, from (source, status)
+  // counts. Invited (brand-initiated) and Applied (creator-initiated) are
+  // parallel entries, and a creator is in exactly one; both converge at
+  // Accepted, which the linear stages continue from. Hidden from the brand is
+  // outside the funnel: nobody is waiting on the brand for it.
+  function creatorFunnel(counts) {
+    const f = { invited: 0, invited_external: 0, applied: 0, applied_external: 0, hidden: 0,
+      accepted: 0, sample_accepted: 0, shipped: 0, sold: 0 };
+    for (const { source, status, n } of counts) {
+      if (status === "Hidden from brand") { f.hidden += n; continue; }
+      const ext = source === "external";
+      if (status === "Invited") { f.invited += n; if (ext) f.invited_external += n; } else { f.applied += n; if (ext) f.applied_external += n; }
+      if (["Accepted", "Sample Accepted", "Shipped", "Sold"].includes(status)) f.accepted += n;
+      if (["Sample Accepted", "Shipped", "Sold"].includes(status)) f.sample_accepted += n;
+      if (["Shipped", "Sold"].includes(status)) f.shipped += n;
+      if (status === "Sold") f.sold += n;
+    }
+    return f;
+  }
 
   return router;
 }

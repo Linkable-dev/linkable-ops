@@ -24,7 +24,7 @@ const STATUS_COLORS = {
   "Hidden from brand": { bg: "#F3F4F6", fg: "#4B5563", bgDark: "#1F2937", fgDark: "#9CA3AF" },
 };
 
-const STAGES = ["Invited", "Applied", "Accepted", "Sample Accepted", "Shipped", "Sold"];
+const CREATOR_PAGE_SIZE = 25;
 
 const PAGE_SIZE = 25;
 
@@ -263,18 +263,22 @@ export default function CampaignsOpsPage() {
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
+  // One page of a campaign's creators at a time; the server sends the total
+  // and the whole campaign's funnel with it.
+  const loadCreators = async (id, offset = 0) => {
+    setCreatorsLoading(true);
+    try {
+      const data = await api.getOpsCampaignCreators(id, { limit: CREATOR_PAGE_SIZE, offset });
+      setCreatorsById((prev) => ({ ...prev, [id]: data }));
+    } catch (e) {
+      setCreatorsById((prev) => ({ ...prev, [id]: { error: e.message } }));
+    } finally { setCreatorsLoading(false); }
+  };
+
   const toggleExpand = async (id) => {
     if (expandedId === id) { setExpandedId(null); return; }
     setExpandedId(id);
-    if (!creatorsById[id]) {
-      setCreatorsLoading(true);
-      try {
-        const data = await api.getOpsCampaignCreators(id);
-        setCreatorsById((prev) => ({ ...prev, [id]: data }));
-      } catch (e) {
-        setCreatorsById((prev) => ({ ...prev, [id]: { error: e.message } }));
-      } finally { setCreatorsLoading(false); }
-    }
+    if (!creatorsById[id]) await loadCreators(id, 0);
   };
 
   // Hide from Discover asks first (creators stop seeing it at once); Show in
@@ -328,16 +332,8 @@ export default function CampaignsOpsPage() {
     setBrandBusy(cr.link_id);
     try {
       const res = await api.setApplicationBrandHidden(campaign.id, cr.link_id, hide);
-      setCreatorsById((prev) => {
-        const list = prev[campaign.id];
-        if (!Array.isArray(list)) return prev;
-        return {
-          ...prev,
-          [campaign.id]: list.map((r) => (r.link_id === cr.link_id
-            ? { ...r, hidden_from_brand: res.hidden_from_brand, status: res.hidden_from_brand ? "Hidden from brand" : "Applied" }
-            : r)),
-        };
-      });
+      // The row and the funnel both come from the server: reload this page.
+      await loadCreators(campaign.id, creatorsById[campaign.id]?.offset || 0);
       // The campaign's Applied count is what the brand sees.
       setCampaigns((rows) => rows.map((r) => (r.id === campaign.id
         ? { ...r, creators_applied: Math.max(0, Number(r.creators_applied || 0) + (res.hidden_from_brand ? -1 : 1)) }
@@ -481,10 +477,12 @@ export default function CampaignsOpsPage() {
                           <CreatorTable
                             theme={theme}
                             mode={mode}
-                            creators={creatorsById[c.id]}
+                            data={creatorsById[c.id]}
                             loading={creatorsLoading && !creatorsById[c.id]}
+                            paging={creatorsLoading}
                             busyLinkId={brandBusy}
                             onBrandVisibility={(cr) => handleBrandVisibility(c, cr)}
+                            onPage={(offset) => loadCreators(c.id, offset)}
                           />
                         </td>
                       </tr>
@@ -592,7 +590,7 @@ function BottleneckBadge({ theme, mode, label, tone }) {
   );
 }
 
-function CreatorTable({ theme, mode, creators, loading, busyLinkId, onBrandVisibility }) {
+function CreatorTable({ theme, mode, data, loading, paging, busyLinkId, onBrandVisibility, onPage }) {
   if (loading) return (
     // Stage funnel pills, then the same six-column creator table.
     <div style={{ padding: "12px 16px 16px" }}>
@@ -619,14 +617,20 @@ function CreatorTable({ theme, mode, creators, loading, busyLinkId, onBrandVisib
       />
     </div>
   );
-  if (!creators) return null;
-  if (creators.error) return <div style={{ padding: 16, color: theme.text }}>Error: {creators.error}</div>;
-  if (creators.length === 0) return <div style={{ padding: 24, textAlign: "center", color: theme.textMuted }}>No creators yet for this campaign.</div>;
+  if (!data) return null;
+  if (data.error) return <div style={{ padding: 16, color: theme.text }}>{data.error}</div>;
+  const creators = data.rows || [];
+  const total = Number(data.total) || 0;
+  if (total === 0) return <div style={{ padding: 24, textAlign: "center", color: theme.textMuted }}>No creators yet for this campaign.</div>;
+  const offset = Number(data.offset) || 0;
+  const pageSize = Number(data.limit) || CREATOR_PAGE_SIZE;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const current = Math.floor(offset / pageSize);
 
   return (
     <div style={{ padding: "12px 16px 16px" }}>
-      {/* Stage funnel summary */}
-      <StageFunnel theme={theme} mode={mode} creators={creators} />
+      {/* Stage funnel summary: the whole campaign, not just this page. */}
+      <StageFunnel theme={theme} mode={mode} funnel={data.funnel} />
 
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, marginTop: 10 }}>
         <thead>
@@ -692,6 +696,18 @@ function CreatorTable({ theme, mode, creators, loading, busyLinkId, onBrandVisib
           ))}
         </tbody>
       </table>
+      {pages > 1 && (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10, fontSize: 12, color: theme.textMuted }}>
+          <span>
+            Showing <b style={{ color: theme.text }}>{offset + 1}–{Math.min(offset + pageSize, total)}</b> of <b style={{ color: theme.text }}>{total.toLocaleString()}</b> creators
+          </span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <PageBtn theme={theme} onClick={() => onPage((current - 1) * pageSize)} disabled={paging || current === 0}>‹ Prev</PageBtn>
+            <span style={{ padding: "0 8px" }}>Page {current + 1} of {pages}</span>
+            <PageBtn theme={theme} onClick={() => onPage((current + 1) * pageSize)} disabled={paging || current >= pages - 1}>Next ›</PageBtn>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -707,29 +723,16 @@ function compactCount(n) {
   return String(n);
 }
 
-function StageFunnel({ theme, mode, creators }) {
-  const counts = STAGES.reduce((acc, s) => ({ ...acc, [s]: 0 }), {});
-  // External (email-invited, not-yet-Linkable) creators count in every stage like
-  // everyone else; we track their share separately just for the footnote.
-  const ext = { Invited: 0, Applied: 0 };
-  let hidden = 0;
-  for (const c of creators) {
-    // Hidden from the brand: not waiting on it, so outside the funnel.
-    if (c.status === "Hidden from brand") { hidden += 1; continue; }
-    // Invited (brand-initiated) and Applied (creator-initiated) are parallel sources;
-    // a creator is in exactly one. Both converge at Accepted, which the linear funnel
-    // continues from.
-    if (c.status === "Invited") counts.Invited += 1;
-    else counts.Applied += 1;
-    if (c.source === "external") {
-      if (c.status === "Invited") ext.Invited += 1;
-      else ext.Applied += 1;
-    }
-    if (["Accepted", "Sample Accepted", "Shipped", "Sold"].includes(c.status)) counts.Accepted += 1;
-    if (["Sample Accepted", "Shipped", "Sold"].includes(c.status)) counts["Sample Accepted"] += 1;
-    if (["Shipped", "Sold"].includes(c.status)) counts.Shipped += 1;
-    if (c.status === "Sold") counts.Sold += 1;
-  }
+function StageFunnel({ theme, mode, funnel }) {
+  // Counted on the server over every creator on the campaign (all pages).
+  const f = funnel || {};
+  const counts = {
+    Invited: f.invited || 0, Applied: f.applied || 0, Accepted: f.accepted || 0,
+    "Sample Accepted": f.sample_accepted || 0, Shipped: f.shipped || 0, Sold: f.sold || 0,
+  };
+  // External (email-invited, not-yet-Linkable) creators' share, for their own pills.
+  const ext = { Invited: f.invited_external || 0, Applied: f.applied_external || 0 };
+  const hidden = f.hidden || 0;
   const linearStages = ["Accepted", "Sample Accepted", "Shipped", "Sold"];
   const pillStyle = (s) => ({
     display: "inline-flex", alignItems: "center", gap: 6,
