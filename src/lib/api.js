@@ -191,7 +191,8 @@ export const api = {
   // Operations
   getOpsCampaigns: ({ limit = 25, offset = 0, search = "", sortBy = "", sortDir = "", filters, quick } = {}) =>
     request(`/ops/campaigns?${buildQs({ limit, offset, search, sortBy, sortDir, filters, quick })}`),
-  getOpsCampaignCreators: (id) => request(`/ops/campaigns/${id}/creators`),
+  getOpsCampaignCreators: (id, { limit = 25, offset = 0 } = {}) =>
+    request(`/ops/campaigns/${id}/creators?${buildQs({ limit, offset })}`),
   // "Hide from Discover" (hidden true) / "Show in Discover" (false): the main
   // app takes the campaign out of every list creators see, or puts it back.
   setCampaignDiscoverHidden: (id, hidden) =>
