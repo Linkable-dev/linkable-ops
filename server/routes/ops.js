@@ -380,6 +380,34 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
     }
   });
 
+  // The key stats on a creator row (Luca, 4 Dec 2026): followers and
+  // engagement (a percent) on Instagram, where she is, her gender and age.
+  // Stored as free text, so anything unreadable is null rather than a guess.
+  function creatorStats(r) {
+    const { followers_raw, engagement_raw, country_raw, gender_raw, date_of_birth, ...rest } = r;
+    const followers = parseInt(String(followers_raw ?? "").replace(/[^0-9]/g, ""), 10);
+    const engagement = parseFloat(String(engagement_raw ?? "").replace("%", ""));
+    // "London, United Kingdom" → "United Kingdom".
+    const country = String(country_raw ?? "").split(",").pop().trim();
+    const gender = { female: "Woman", male: "Man", other: "Other" }[String(gender_raw ?? "").toLowerCase()] || null;
+    let age = null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(date_of_birth ?? ""));
+    if (m) {
+      const now = new Date();
+      let a = now.getUTCFullYear() - Number(m[1]);
+      if (now.getUTCMonth() + 1 < Number(m[2]) || (now.getUTCMonth() + 1 === Number(m[2]) && now.getUTCDate() < Number(m[3]))) a -= 1;
+      if (a >= 13 && a <= 100) age = a;
+    }
+    return {
+      ...rest,
+      followers: Number.isFinite(followers) && followers > 0 ? followers : null,
+      engagement: Number.isFinite(engagement) && engagement > 0 ? engagement : null,
+      country: country || null,
+      gender,
+      age,
+    };
+  }
+
   // GET /api/ops/campaigns/:id/creators
   // One row per creator on a given product, with computed pipeline status.
   router.get("/campaigns/:id/creators", async (req, res) => {
@@ -412,6 +440,11 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
           i.instagram_username                                                                                AS instagram_username,
           i.profile_pic_name,
           i.instagram_profile_image,
+          i.instagram_followers_count                                                                         AS followers_raw,
+          i.instagram_engagement_rate                                                                         AS engagement_raw,
+          COALESCE(NULLIF(i.location_country, ''), i.country)                                                 AS country_raw,
+          i.gender                                                                                            AS gender_raw,
+          i.date_of_birth,
           sr_latest.status                                                                                    AS sample_request_status,
           (SELECT COUNT(*) FROM orders o JOIN nd l2 ON l2.id = o.link_id
             WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "o.deleted")})                  AS sales,
@@ -419,7 +452,8 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
             WHERE l2.creator_key = b.creator_key AND ${ND.replace(/deleted/g, "o.deleted")})                  AS revenue
         FROM best b
         LEFT JOIN LATERAL (
-          SELECT first_name, last_name, instagram_username, username, profile_pic_name, instagram_profile_image
+          SELECT first_name, last_name, instagram_username, username, profile_pic_name, instagram_profile_image,
+                 instagram_followers_count, instagram_engagement_rate, location_country, country, gender, date_of_birth
             FROM influencers WHERE user_id = b.influencer_user_id AND deleted = '-infinity'
            ORDER BY created DESC LIMIT 1
         ) i ON true
@@ -443,7 +477,11 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
           ecl.status                                                                                AS link_status,
           COALESCE(NULLIF(TRIM(CONCAT_WS(' ', ec.first_name, ec.last_name)), ''),
                    ec.username, ec.instagram_username, 'Unknown creator')                           AS creator_name,
-          ec.instagram_username                                                                     AS instagram_username
+          ec.instagram_username                                                                     AS instagram_username,
+          ec.instagram_followers_count                                                              AS followers_raw,
+          ec.instagram_engagement_rate                                                              AS engagement_raw,
+          ec.location_country                                                                       AS country_raw,
+          ec.gender                                                                                 AS gender_raw
         FROM external_creator_links ecl
         LEFT JOIN external_creators ec ON ec.id = ecl.external_creator_id
         WHERE ecl.product_id = $1 AND ${ND.replace(/deleted/g, "ecl.deleted")}
@@ -462,7 +500,7 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
         else if (r.link_status === LINK_ENDED) status = "Ended";
         else if (r.link_status === LINK_HELD) status = "Hidden from brand";
         return {
-          ...r,
+          ...creatorStats(r),
           status,
           source: "platform",
           // "Hide from brand" works on an application waiting on the brand;
@@ -482,7 +520,7 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
         else if (r.link_status === LINK_REJECTED) status = "Rejected";
         else if (r.link_status === LINK_ENDED) status = "Ended";
         return {
-          ...r,
+          ...creatorStats(r),
           status,
           source: "external",
           clicks: 0,
