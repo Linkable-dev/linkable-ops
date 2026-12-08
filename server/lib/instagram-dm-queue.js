@@ -64,6 +64,10 @@ export const SETTING_DEFAULTS = {
   // (lib/outreach-answers.js): what the facts can answer is answered, the
   // rest goes to the mailbox for a person. Off unless switched on.
   reply_auto: false,
+  // Brand emails to the founder's own address instead of a shop inbox
+  // (lib/founder-address.js): looked up, checked, then moved. On unless
+  // switched off.
+  founder_lookup: true,
   email_campaign_tier_a: "",
   email_campaign_tier_b: "",
   creator_campaign: "",

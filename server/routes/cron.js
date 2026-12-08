@@ -29,6 +29,7 @@ import { classifyMissing } from "../lib/lead-classifier.js";
 import { refreshBalance } from "../lib/gtm-balance.js";
 import { readSettings as readTeamSettings } from "../lib/instagram-dm-queue.js";
 import { sendDue as sendDirectOutreach, trackOutcomes, claimRound } from "../lib/direct-outreach.js";
+import { findFounders, moveToFounders, founderHolds } from "../lib/founder-address.js";
 import { answerPending } from "../lib/outreach-answers.js";
 
 // Decides whether a campaign's per-campaign schedule says "fire now". Returns
@@ -182,6 +183,24 @@ export function cronRoutes() {
     }
   });
 
+  // Founder addresses (lib/founder-address.js): guess and check the founder's
+  // own address for brands written to at a shop inbox, then move them. Its
+  // own run, 20 minutes before each send round: the checks are slow and the
+  // send round has the whole function time to itself.
+  router.get("/founder-addresses", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      const settings = await readTeamSettings();
+      if (settings.founder_lookup === false) return res.json({ off: true });
+      const found = await findFounders({ checks: Math.min(parseInt(req.query.checks) || 12, 20) });
+      const moved = await moveToFounders({ dryRun: req.query.dry === "1" });
+      res.json({ found, moved });
+    } catch (err) {
+      console.error("/cron/founder-addresses error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // Our own sender (lib/direct-outreach.js): the next step for everyone in
   // prospector_outbox who is due one. Several times a working day, so a day's
   // emails are spread out rather than sent in one burst. ?dry=1 lists what
@@ -196,9 +215,18 @@ export function cronRoutes() {
       // a backup, by Vercel's, which can be an hour late. Whichever comes
       // second sends nothing. ?force=1 runs it regardless.
       const mine = dryRun || paused || req.query.force === "1" || await claimRound();
+      // Founders found since the last round get the brand email in place of
+      // the shop inbox, and first emails still waiting for a look are held.
+      let founders = null;
+      let hold = new Set();
+      if (mine && !paused && settings.founder_lookup !== false) {
+        founders = await moveToFounders({ dryRun }).catch((e) => ({ error: e.message }));
+        hold = await founderHolds().catch(() => new Set());
+      }
       const result = mine
-        ? await sendDirectOutreach({ dryRun, paused, limit: Math.min(parseInt(req.query.limit) || 40, 40) })
+        ? await sendDirectOutreach({ dryRun, paused, hold, limit: Math.min(parseInt(req.query.limit) || 40, 40) })
         : { due: 0, sent: 0, already_ran: true };
+      if (founders) result.founders = founders;
       // Who joined Linkable since we wrote to them. A read of the product
       // database; it never holds up or fails the send.
       result.outcomes = await trackOutcomes().catch((e) => ({ error: e.message }));

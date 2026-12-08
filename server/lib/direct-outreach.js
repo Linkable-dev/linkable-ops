@@ -701,7 +701,7 @@ export async function assignMatches(rows, { now = new Date(), dryRun = false, po
   return assigned;
 }
 
-export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null } = {}) {
+export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null, hold = new Set() } = {}) {
   const out = { due: 0, sent: 0, stopped: 0, failed: 0, held: 0, dry_run: dryRun, log: [] };
   if (paused) return { ...out, paused: true };
   const day = new Date(now).getUTCDay();
@@ -728,7 +728,10 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
   // before the run's share is worked out, so they do not use up its places.
   out.skipped = 0;
   const sendable = [];
+  out.held_for_founder = 0;
   for (const row of rows) {
+    // A first email waiting for the founder's own address (founder-address.js).
+    if ((row.step || 0) === 0 && hold.has(String(row.to_email).toLowerCase())) { out.held_for_founder += 1; continue; }
     const why = refusal(row, now);
     if (!why) { sendable.push(row); continue; }
     out.skipped += 1;
