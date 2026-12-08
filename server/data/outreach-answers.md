@@ -1,6 +1,6 @@
 # Answers to what people ask when we write to them
 
-Verified on 22 Nov 2026 against the questions and answers published on linkable.link (creators, Pitch, pricing and home pages) and against how the app pays creators. Used only by the reply agent (server/lib/outreach-answers.js), next to the verified facts.
+Verified on 22 Nov 2026 (the three answers on what happens after a pitch: 8 Dec 2026, against the app's code) against the questions and answers published on linkable.link (creators, Pitch, pricing and home pages) and against how the app pays creators. Used only by the reply agent (server/lib/outreach-answers.js), next to the verified facts.
 
 ## What creators ask
 
@@ -15,6 +15,9 @@ Verified on 22 Nov 2026 against the questions and answers published on linkable.
 - Who owns the content I make? The creator does. Usage rights are agreed per campaign, so they always know how a brand can use their content.
 - Which countries? Brands on Linkable work with creators in many countries, and each campaign shows where it ships. A creator can pitch a brand in any country.
 - Can I cancel Pitch Pro? Yes, any time. They keep Pro until the end of the billing period, then move back to the free plan.
+- How will I know a brand accepted my pitch? They get an email saying the brand accepted, and the collaboration appears in their Campaigns on Linkable, with a chat with the brand in Messages. If the brand answers the pitch email instead, that reply is forwarded to them by email.
+- Once a brand accepts, do products ship automatically to my saved address? Almost: when the collaboration includes product, they confirm their shipping address in the collaboration (and pick a size or option if the product has them). That one step sends the order to the brand, who ships it. Nothing else is needed from them.
+- How long do brands take to answer a pitch? It depends on the brand, and there is no typical time to quote. If a brand has not answered, Linkable follows up for them twice, about 3 and 7 working days after the pitch, and stops as soon as the brand replies.
 
 ## What brands ask
 
