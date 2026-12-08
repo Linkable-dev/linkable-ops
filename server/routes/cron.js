@@ -30,6 +30,7 @@ import { refreshBalance } from "../lib/gtm-balance.js";
 import { readSettings as readTeamSettings } from "../lib/instagram-dm-queue.js";
 import { sendDue as sendDirectOutreach, trackOutcomes, claimRound } from "../lib/direct-outreach.js";
 import { findFounders, moveToFounders, founderHolds } from "../lib/founder-address.js";
+import { collectNames, submitNames } from "../lib/founder-names.js";
 import { answerPending } from "../lib/outreach-answers.js";
 
 // Decides whether a campaign's per-campaign schedule says "fire now". Returns
@@ -192,9 +193,16 @@ export function cronRoutes() {
     try {
       const settings = await readTeamSettings();
       if (settings.founder_lookup === false) return res.json({ off: true });
+      // Names found on the web since the last run (a batch, founder-names.js),
+      // before the address check so it can use them.
+      const named = settings.founder_name_search === false ? { off: true }
+        : await collectNames().catch((e) => ({ error: e.message }));
       const found = await findFounders({ checks: Math.min(parseInt(req.query.checks) || 12, 20) });
       const moved = await moveToFounders({ dryRun: req.query.dry === "1" });
-      res.json({ found, moved });
+      // The next brands nobody could name, sent to be looked up.
+      const searching = settings.founder_name_search === false || req.query.dry === "1" ? { off: true }
+        : await submitNames().catch((e) => ({ error: e.message }));
+      res.json({ named, found, moved, searching });
     } catch (err) {
       console.error("/cron/founder-addresses error:", err);
       res.status(500).json({ error: err.message });
