@@ -47,7 +47,7 @@ export function isGenericInbox(email) {
 
 const ascii = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z-]/g, "");
 
-function plausible(first) {
+export function plausible(first) {
   const f = String(first || "").trim();
   return /^[\p{L}][\p{L}'-]{1,14}$/u.test(f) && !NOT_A_NAME.has(f.toLowerCase());
 }
@@ -64,7 +64,12 @@ export function namesFor(lead) {
   const same = (d) => founderFirst && d.first.toLowerCase() === founderFirst.toLowerCase();
   const people = [...directors.filter(same), ...directors.filter((d) => !same(d))];
   if (founderFirst && !people.some(same)) people.push({ first: founderFirst, last: founderLast });
-  return people.slice(0, 2);
+  // A name found on the web with a source that says this person founded or
+  // owns the brand (founder-names.js) goes first: it was looked up for this.
+  const found = plausible(lead.founder_found_first)
+    ? [{ first: lead.founder_found_first, last: String(lead.founder_found_last || "").split(/\s+/).pop() || "" }] : [];
+  const seen = new Set(found.map((p) => p.first.toLowerCase()));
+  return [...found, ...people.filter((p) => !seen.has(p.first.toLowerCase()))].slice(0, 2);
 }
 
 /** The brand's own mail domains: the inbox's (it receives mail), then the
@@ -129,7 +134,7 @@ async function countries() {
  *  Brands already in the outbox first: they are being written to right now. */
 async function candidates(limit = 60) {
   const { data, error } = await supabase.from(LEADS)
-    .select("handle,brand_name,domain,contact_email,founder_name,directors,country,tier,company_number")
+    .select("handle,brand_name,domain,contact_email,founder_name,directors,country,tier,company_number,founder_found_first,founder_found_last")
     .in("tier", ["A", "B"]).in("country", await countries())
     .not("contact_email", "is", null).is("founder_checked_at", null)
     .order("first_seen_at", { ascending: false }).limit(400);

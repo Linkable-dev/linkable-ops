@@ -68,6 +68,9 @@ export const SETTING_DEFAULTS = {
   // (lib/founder-address.js): looked up, checked, then moved. On unless
   // switched off.
   founder_lookup: true,
+  // Brands with nobody to name are looked up on the web by Claude
+  // (lib/founder-names.js, ~25 a batch). On unless switched off.
+  founder_name_search: true,
   email_campaign_tier_a: "",
   email_campaign_tier_b: "",
   creator_campaign: "",
