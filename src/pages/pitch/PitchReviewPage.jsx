@@ -215,6 +215,10 @@ function ReviewCard({ r, onDone, onFailed, isStale, freshViewUrl }) {
                 {r.contact_email
                   ? (r.contact_verified ? <Tag color="#16A34A">Verified</Tag> : <Tag color="#B45309">Not verified</Tag>)
                   : <span style={{ fontSize: 12, color: t.textMuted }}>No address yet: the main app looks one up and checks it before sending. Type one to choose it yourself.</span>}
+                {/* Where the address was found (QA tracker 2 row 114), while it is the one shown. */}
+                {r.contact_from && contact.trim().toLowerCase() === (r.contact_email || "").toLowerCase() && (
+                  <span style={{ fontSize: 12, color: t.textMuted, marginLeft: 8 }}>From {r.contact_from}</span>
+                )}
               </div>
             </>
           )}
