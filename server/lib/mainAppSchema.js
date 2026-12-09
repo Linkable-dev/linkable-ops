@@ -19,6 +19,10 @@
 //   creatorFeeCharges  creator_fee_charges, fees charged on approval (#372)
 //   connectIssues      connect_account_issues (#377)
 //   inviteLinks        invite_links, private campaign invite links (#379)
+//   signupAttributions signup_attributions, where a sign up came from (#441)
+//   sourcingCandidates sourcing_candidates, Autopilot recruiting
+//   referrals          referrals, creator-to-creator referrals
+//   externalCreatorInvites external_creator_invites, brands' email invites
 import { cloudSqlQuery, currentDbTarget } from "./cloudsql.js";
 
 const TTL_MS = 5 * 60_000;
@@ -39,12 +43,17 @@ const PROBE_SQL = `SELECT
   ${tbl("payout_holds")} AS payout_holds,
   ${tbl("creator_fee_charges")} AS creator_fee_charges,
   ${tbl("connect_account_issues")} AS connect_issues,
-  ${tbl("invite_links")} AS invite_links`;
+  ${tbl("invite_links")} AS invite_links,
+  ${tbl("signup_attributions")} AS signup_attributions,
+  ${tbl("sourcing_candidates")} AS sourcing_candidates,
+  ${tbl("referrals")} AS referrals,
+  ${tbl("external_creator_invites")} AS external_creator_invites`;
 
 const NOTHING = Object.freeze({
   appSubscriptions: false, cardBilling: false, billingInvoices: false, invoiceRetries: false,
   shopProducts: false, isCampaign: false, payoutHolds: false, creatorFeeCharges: false,
   connectIssues: false, inviteLinks: false,
+  signupAttributions: false, sourcingCandidates: false, referrals: false, externalCreatorInvites: false,
 });
 
 export async function mainAppSchema(target = currentDbTarget()) {
@@ -65,6 +74,10 @@ export async function mainAppSchema(target = currentDbTarget()) {
       creatorFeeCharges: r.creator_fee_charges === true,
       connectIssues: r.connect_issues === true,
       inviteLinks: r.invite_links === true,
+      signupAttributions: r.signup_attributions === true,
+      sourcingCandidates: r.sourcing_candidates === true,
+      referrals: r.referrals === true,
+      externalCreatorInvites: r.external_creator_invites === true,
     });
   } catch (err) {
     // A failed probe answers "nothing new", so callers run the old SQL. Not

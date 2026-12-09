@@ -1,0 +1,33 @@
+// Labels for where an account came from. The keys and how each is decided
+// live in server/lib/signupSource.js; keep the two lists in step.
+export const SIGNUP_SOURCE_LABELS = {
+  chatgpt: "ChatGPT",
+  google: "Google",
+  website: "Website",
+  outreach: "Outreach",
+  email: "Email link",
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  app_store: "Shopify App Store",
+  referral: "Referral",
+  brand_invite: "Brand invite",
+  other: "Other",
+  direct: "Direct",
+  unknown: "Not recorded",
+};
+
+// Options for the column filter, in the order an operator scans them.
+export const SIGNUP_SOURCE_OPTIONS = Object.entries(SIGNUP_SOURCE_LABELS)
+  .map(([value, label]) => ({ value, label }));
+
+export function signupSourceLabel(key) {
+  return SIGNUP_SOURCE_LABELS[key] || SIGNUP_SOURCE_LABELS.unknown;
+}
+
+// The hover text: what was recorded behind the label.
+export function signupSourceTitle(row) {
+  if (!row?.source || row.source === "unknown") {
+    return "No record of where this account came from. Sources are recorded for sign ups since 20 Oct 2026.";
+  }
+  return row.source_detail || signupSourceLabel(row.source);
+}

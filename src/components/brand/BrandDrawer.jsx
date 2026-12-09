@@ -9,6 +9,7 @@ import GrantTrialModal from "../trials/GrantTrialModal";
 import ManageBrandModal from "../users/ManageBrandModal";
 import { planLabel } from "../trials/planConfig";
 import { isCardPlan, cardPlanName, cardStatusLabel } from "../../lib/cardPlans";
+import { signupSourceLabel } from "../../lib/signupSources";
 import {
   useColumnWidths,
   ResizeHandle,
@@ -234,6 +235,11 @@ function Overview({ data, theme, label, section }) {
         <Stat theme={theme} label="Accepted creators" value={acceptedCreators} sub={`${data.creators.length} relationships`} />
         <Stat theme={theme} label="Link clicks" value={friendlyNumber(data.campaigns.reduce((a, c) => a + c.clicks, 0))} />
         <Stat theme={theme} label="Last sign-in" value={p.last_sign_in ? friendlyDate(p.last_sign_in) : "never"} sub={`signed up ${friendlyDate(p.user_created)}`} />
+        <Stat theme={theme} label="Came from"
+          value={p.source && p.source !== "unknown"
+            ? (p.source === "other" && p.source_detail ? p.source_detail.split(" · ")[0] : signupSourceLabel(p.source))
+            : "Not recorded"}
+          sub={p.source && p.source !== "unknown" ? p.source_detail || undefined : "recorded for sign ups since 20 Oct 2026"} />
       </div>
 
       <div style={section}>

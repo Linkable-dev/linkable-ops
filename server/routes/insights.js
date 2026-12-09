@@ -11,6 +11,7 @@ import { getDefaultTeamId } from "../automation/conversation-state.js";
 import { blogDb } from "../lib/blog-supabase.js";
 import { commissionEarnedSql, CARD_PLAN_SQL, CARD_PLAN_TITLES, formatMoney } from "../lib/mainAppSql.js";
 import { mainAppSchema } from "../lib/mainAppSchema.js";
+import { signupSourceJoin } from "../lib/signupSource.js";
 import { draftNudge, isEmailable } from "../lib/nudge-writer.js";
 import { loadRules, setRule, LIMITS as NUDGE_LIMITS } from "../lib/auto-nudge.js";
 import { sendNudgeEmail, nudgeFrom, nudgeReplyTo } from "../lib/nudge-mailer.js";
@@ -474,8 +475,10 @@ async function brand360(userId) {
            b.logo_pic_name, b.trial_plan_name, b.trial_days, b.trial_interval, b.trial_activation_date, b.trial_expiration_date,
            b.startup_programme, COALESCE(b.hidden, false) AS hidden, b.stripe_customer_id, b.default_payment_method_id,
            b.shopify_shop_default_currency,
-           (SELECT MAX(t.created) FROM tokens t WHERE t.user_id = u.id::text AND COALESCE(t.state, '') NOT LIKE 'admin_impersonation%') AS last_sign_in
+           (SELECT MAX(t.created) FROM tokens t WHERE t.user_id = u.id::text AND COALESCE(t.state, '') NOT LIKE 'admin_impersonation%') AS last_sign_in,
+           src.source, src.source_detail
     FROM users u JOIN brands b ON b.user_id = u.id
+    ${signupSourceJoin(schema)}
     WHERE u.id = $1::uuid`, [userId]);
   const profile = profileRows[0];
   if (!profile) return null;

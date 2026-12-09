@@ -4,6 +4,7 @@ import { signedUrls } from "../lib/gcs.js";
 import { mainAppSchema } from "../lib/mainAppSchema.js";
 import { CARD_PLAN_SQL, subscriptionLateral } from "../lib/mainAppSql.js";
 import { payoutHoldState, holdCreatorPayouts, releaseCreatorPayouts } from "../lib/payoutHolds.js";
+import { signupSourceJoin, signupSourceFilter, SIGNUP_SOURCE_SORT } from "../lib/signupSource.js";
 import {
   parseColumnFilters, orderBySql, filterConditions,
   textFilter, minNumberFilter, numberFilter, enumFilter, dateFilter,
@@ -685,6 +686,7 @@ const brandSorts = (hasAppSubs) => ({
   owner_name:      `LOWER(TRIM(COALESCE(b.first_name, '') || ' ' || COALESCE(b.last_name, '')))`,
   user_created:    `u.created`,
   last_sign_in:    `sig.last_sign_in`,
+  source:          SIGNUP_SOURCE_SORT,
   // Merged Subscription column: rank by "how paying" (paid tier > trial > none).
   subscription:    brandPlanRankSql(hasAppSubs),
 });
@@ -700,6 +702,8 @@ const brandFilters = (hasAppSubs, card = false) => ({
   owner_name:      textFilter(`(COALESCE(b.first_name, '') || ' ' || COALESCE(b.last_name, ''))`),
   user_created:    dateFilter("u.created"),
   last_sign_in:    dateFilter("sig.last_sign_in"),
+  // Where the brand came from (lib/signupSource.js).
+  source:          signupSourceFilter,
   // Merged Subscription column. "trial" is any brand on a paid plan still inside
   // its free trial (standard or granted-via-Shopify); "granted" narrows to an
   // active Linkable grant; "offered" is a grant not yet started. These overlap
@@ -790,6 +794,8 @@ async function listBrands(query) {
             b.startup_programme,
             COALESCE(b.hidden, false) AS hidden,
             sig.last_sign_in,
+            src.source,
+            src.source_detail,
             COALESCE(camp.n, 0)::int    AS active_campaigns,
             COALESCE(prom.n, 0)::int    AS active_promoters,
             COALESCE(lk.clicks, 0)::int AS total_clicks,
@@ -835,6 +841,7 @@ async function listBrands(query) {
             AND o.deleted = ${ENTITY_ACTIVE}
        ) rev ON true
        ${subJoin}
+       ${signupSourceJoin(schema)}
        WHERE ${where}
        ORDER BY ${orderBy}
        LIMIT $1 OFFSET $2`,
@@ -935,6 +942,7 @@ const CREATOR_SORTS = {
   instagram_followers_count: CREATOR_FOLLOWERS_SQL,
   last_sign_in:              `sig.last_sign_in`,
   user_created:              `u.created`,
+  source:                    SIGNUP_SOURCE_SORT,
 };
 
 const CREATOR_FILTERS = {
@@ -944,6 +952,8 @@ const CREATOR_FILTERS = {
   instagram_followers_count: minNumberFilter(CREATOR_FOLLOWERS_SQL),
   last_sign_in:              dateFilter("sig.last_sign_in"),
   user_created:              dateFilter("u.created"),
+  // Where she came from (lib/signupSource.js).
+  source:                    signupSourceFilter,
   // "none" = no country / no niche on file; anything else is one value from
   // /creators/facets.
   country: (params, raw) => {
@@ -1005,7 +1015,8 @@ async function listCreators(query) {
   const orderBy = orderBySql(query, CREATOR_SORTS, "u.created DESC");
   // Her open payout hold (main app payments part 2), where the target has
   // payout_holds; the Users page shows Hold/Release only when it does.
-  const { payoutHolds } = await mainAppSchema();
+  const schema = await mainAppSchema();
+  const { payoutHolds } = schema;
   const holdCols = payoutHolds
     ? `true AS payout_holds_available,
             (ph.id IS NOT NULL) AS payouts_held,
@@ -1060,6 +1071,8 @@ async function listCreators(query) {
             COALESCE(to_jsonb(cg) ->> 'approved_by', '') AS gate_approved_by,
             ${holdCols}
             sig.last_sign_in,
+            src.source,
+            src.source_detail,
             COALESCE(part.n, 0)::int    AS active_partnerships,
             COALESCE(rev.amount, 0)     AS total_revenue,
             COALESCE(rev.currency, '')  AS revenue_currency
@@ -1093,6 +1106,7 @@ async function listCreators(query) {
        ) rev ON true
        ${holdJoin}
        LEFT JOIN creator_gate cg ON cg.user_id = u.id
+       ${signupSourceJoin(schema)}
        WHERE ${where}
        ORDER BY ${orderBy}
        LIMIT $1 OFFSET $2`,

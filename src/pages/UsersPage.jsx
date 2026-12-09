@@ -15,6 +15,7 @@ import GrantTrialModal from "../components/trials/GrantTrialModal";
 import { planLabel } from "../components/trials/planConfig";
 import ManageBrandModal from "../components/users/ManageBrandModal";
 import { isCardPlan, cardPlanName, cardStatusLabel } from "../lib/cardPlans";
+import { SIGNUP_SOURCE_OPTIONS, signupSourceLabel, signupSourceTitle } from "../lib/signupSources";
 import { useConfirm } from "../components/ui/ConfirmDialog";
 import {
   useColumnWidths, gridTemplate, ResizeHandle, SortLabel, nextSort, ColumnFilter,
@@ -35,7 +36,7 @@ const DEFAULT_SORT = { sortBy: "last_sign_in", sortDir: "desc" };
 const SKELETON_KIND = {
   avatar: "avatar", store_name: "two-line", creator_name: "two-line", email: "text", owner_name: "text",
   instagram_username: "text", instagram_followers_count: "num", user_created: "text", last_sign_in: "text",
-  user_deleted: "text", purge: "pill", subscription: "pill", actions: "actions",
+  user_deleted: "text", purge: "pill", subscription: "pill", source: "text", actions: "actions",
 };
 
 // Two pill buttons side by side. Sized for the widest the pair can ever get,
@@ -58,6 +59,9 @@ const BRAND_COLUMNS = [
     filter: { type: "text", placeholder: "Name…" } },
   { key: "user_created",    label: "Joined",       width: 100, sortable: true, defaultDir: "desc",
     filter: { type: "date" } },
+  // Where the account came from (server/lib/signupSource.js).
+  { key: "source",          label: "Source",       width: 120, sortable: true, defaultDir: "asc",
+    filter: { type: "select", options: SIGNUP_SOURCE_OPTIONS } },
   { key: "last_sign_in",    label: "Last sign in", width: 132, sortable: true, defaultDir: "desc",
     filter: { type: "date" } },
   { key: "subscription",    label: "Subscription", width: 185, sortable: true, defaultDir: "desc",
@@ -95,6 +99,8 @@ const CREATOR_COLUMNS = [
     filter: { type: "number" } },
   { key: "user_created",              label: "Joined",       width: 100, sortable: true, defaultDir: "desc",
     filter: { type: "date" } },
+  { key: "source",                    label: "Source",       width: 120, sortable: true, defaultDir: "asc",
+    filter: { type: "select", options: SIGNUP_SOURCE_OPTIONS } },
   { key: "last_sign_in",              label: "Last sign in", width: 132, sortable: true, defaultDir: "desc",
     filter: { type: "date" } },
   // Room for Approve + Hide + Rule out + Hold payouts + View.
@@ -138,6 +144,8 @@ const CREATOR_FILTER_BAR = [
   { key: "last_sign_in", label: "Signed in", any: "Signed in any time", type: "date", options: [
     ["last:7", "Signed in this week"], ["last:30", "Signed in this month"], ["before:30", "Not signed in for 30 days"], ["empty", "Never signed in"],
   ] },
+  { key: "source", label: "Source", any: "Any source", width: 170,
+    options: SIGNUP_SOURCE_OPTIONS.map((o) => [o.value, `From ${o.label === "Not recorded" ? "an unrecorded source" : o.label}`]) },
   { key: "photo", label: "Photo", any: "Photo or not", width: 140, options: [["yes", "Has a photo"], ["no", "No photo"]] },
   { key: "status", label: "Status", any: "Any status", width: 190, options: [
     ["active", "Active"], ["ruled_out", "Ruled out"],
@@ -888,6 +896,8 @@ function renderUserCell(key, row, ctx) {
       );
     case "subscription":
       return <SubscriptionCell row={row} theme={theme} />;
+    case "source":
+      return <SourceCell row={row} theme={theme} />;
     case "creator_name":
       return (
         <div style={{ minWidth: 0, fontSize: 13, fontWeight: 500, color: theme.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -1149,7 +1159,7 @@ function CreatorCard({ row, theme, busy, disqualifyBusy, hideBusy, approveBusy, 
         </div>
         {location && <div style={line}>{location}</div>}
         <div style={{ ...line, color: theme.textMuted }} title={row.email}>
-          Joined {friendlyDate(row.user_created)} · {row.last_sign_in ? `seen ${friendlyDate(row.last_sign_in)}` : "never signed in"}
+          Joined {friendlyDate(row.user_created)}{row.source && row.source !== "unknown" ? ` from ${sourceText(row)}` : ""} · {row.last_sign_in ? `seen ${friendlyDate(row.last_sign_in)}` : "never signed in"}
         </div>
       </div>
 
@@ -1490,6 +1500,28 @@ function GatePill({ row }) {
 // Marketplace-visibility marker for a brand with brands.hidden = true. Amber,
 // same as the modal's pill: it is a deliberate ops state, not an error, and not
 // a delete (the account still works; only the shop window is affected).
+// "Other" names what was recorded (bing.com, a newsletter tag) rather than
+// a word that says nothing.
+function sourceText(row) {
+  if (row.source === "other" && row.source_detail) return row.source_detail.split(" · ")[0];
+  return signupSourceLabel(row.source);
+}
+
+function SourceCell({ row, theme }) {
+  const unknown = !row.source || row.source === "unknown";
+  return (
+    <div
+      title={signupSourceTitle(row)}
+      style={{
+        minWidth: 0, fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
+        color: unknown ? theme.textMuted : theme.textMid, fontStyle: unknown ? "italic" : "normal",
+      }}
+    >
+      {unknown ? "not recorded" : sourceText(row)}
+    </div>
+  );
+}
+
 function HiddenPill({ title = "Hidden from the marketplace (Discover, campaign feed, public campaign list). Not deleted — change under Manage → Marketplace visibility." }) {
   const color = "#B45309";
   return (
