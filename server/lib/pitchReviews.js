@@ -30,6 +30,8 @@ function fail(status, message) {
 // Instagram's numbers; 29-32 her main account's (Instagram when she has one,
 // else TikTok, whose engagement is on views), which the card shows. 33 is
 // View as brand's signed link, 34 her TikTok handle whichever is her main.
+// 35 is where the contact address was found ("littlepimpims.com/pages/contact-1",
+// "Instagram bio"; QA tracker 2 row 114), "" when it wasn't published.
 export const REVIEW = {
   1: ["pitch_id", "string"], 2: ["submitted_at", "string"], 3: ["creator_user_id", "string"],
   4: ["creator_name", "string"], 5: ["creator_handle", "string"], 6: ["creator_email", "string"],
@@ -43,6 +45,7 @@ export const REVIEW = {
   28: ["flags", ["string"]], 29: ["main_platform", "string"], 30: ["main_handle", "string"],
   31: ["main_followers", "int"], 32: ["main_engagement", "double"],
   33: ["brand_view_url", "string"], 34: ["tiktok_handle", "string"],
+  35: ["contact_from", "string"],
 };
 const REVIEW_LIST = { 1: ["reviews", { repeated: true, schema: REVIEW }], 2: ["total", "int"] };
 const DECISION_RESPONSE = { 1: ["status", "string"] };
