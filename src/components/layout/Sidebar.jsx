@@ -63,6 +63,12 @@ const costsIcon = icon(<>
   <circle cx="12" cy="12" r="9" />
   <path d="M12 7v10M9.5 9.5c0-1.4 1.2-2.2 2.7-2.2 1.7 0 2.8.9 2.8 2 0 3-5.5 1.3-5.5 4.2 0 1.2 1.2 2 2.8 2 1.5 0 2.7-.8 2.7-2.2" />
 </>);
+const helpBotIcon = icon(<>
+  <path d="M21 12a8 8 0 0 1-11.8 7L4 20l1-4.6A8 8 0 1 1 21 12z" />
+  <path d="M9.5 9.5a2.5 2.5 0 1 1 3.3 2.4c-.5.2-.8.6-.8 1.1v.5" />
+  <circle cx="12" cy="16" r=".6" />
+</>);
+
 const switchesIcon = icon(<>
   <rect x="2" y="7" width="20" height="10" rx="5" />
   <circle cx="16" cy="12" r="2.5" />
@@ -303,6 +309,8 @@ export default function Sidebar() {
             {/* Add calls from the phone: a post link and screenshots. */}
             {navItem("/ops/calls/add", "Add calls", path.startsWith("/ops/calls/add"), campaignsIcon)}
             {navItem("/ops/costs", "Costs & margin", path.startsWith("/ops/costs"), costsIcon)}
+            {/* Linkable Help, the app's help bubble: usage, cost, unanswered questions. */}
+            {navItem("/ops/help-bot", "Help bot", path.startsWith("/ops/help-bot"), helpBotIcon)}
             {navItem("/users", "Impersonation", path.startsWith("/users"), usersIcon)}
             {/* Creators pitching brands: who sent what, the creators, the brands. */}
             {navItem("/ops/pitch", "Pitch", path.startsWith("/ops/pitch"), pitchIcon)}
