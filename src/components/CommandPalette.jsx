@@ -20,6 +20,7 @@ const PAGES = [
   ["Pitch brands", "/ops/pitch/brands", "add brand store handle"],
   ["Pitch Pro", "/ops/pitch/pro", "who pays plan subscription founding trial stripe payers"],
   ["Trials", "/trials"], ["Impersonation", "/users"],
+  ["Help bot", "/ops/help-bot", "help bubble linkable help chatbot support questions unanswered usage cost"],
   ["Switches", "/ops/switches", "feature flag toggle turn off on kill disable enable"],
   ["Brands", "/gtm/brands"], ["Creators", "/gtm/creators"],
   ["Outreach", "/gtm/outreach", "emails sent automatically replies answers queue brand@ influencer@ dashboard monitor"],

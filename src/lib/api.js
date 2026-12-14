@@ -180,6 +180,9 @@ export const api = {
   // Brand health: score per brand, plus the churn radar and trial ranking.
   // Switches: main-app features off or on, on the database in the header.
   getSwitches: () => request("/switches"),
+  getHelpBotSummary: (days = 30) => request(`/help-bot/summary?days=${days}`),
+  getHelpBotQuestions: ({ filter = "all", role = "all", days = 30, page = 1, pageSize = 25 } = {}) =>
+    request(`/help-bot/questions?${new URLSearchParams({ filter, role, days, page, pageSize })}`),
   setSwitch: (key, enabled) =>
     request(`/switches/${encodeURIComponent(key)}`, { method: "POST", body: JSON.stringify({ enabled }) }),
   getBrandHealth: ({ limit = 50 } = {}) => request(`/insights/health?limit=${limit}`),
