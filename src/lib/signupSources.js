@@ -1,6 +1,7 @@
 // Labels for where an account came from. The keys and how each is decided
 // live in server/lib/signupSource.js; keep the two lists in step.
 export const SIGNUP_SOURCE_LABELS = {
+  creator_pitch: "Creator pitch",
   chatgpt: "ChatGPT",
   google: "Google",
   website: "Website",
