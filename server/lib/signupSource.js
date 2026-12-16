@@ -11,7 +11,11 @@
 //
 // Keys, in the order they are tested:
 //   app_store     installed from the Shopify App Store (signup_source, or
-//                 arrived from admin.shopify.com / apps.shopify.com)
+//                 arrived from admin.shopify.com / apps.shopify.com with no
+//                 pitch behind it)
+//   creator_pitch a brand that signed up from a creator's pitch: the main app
+//                 writes utm_source creator_pitch (utm_content is the pitch),
+//                 over any tag, so it is tested before the rest of the visit
 //   chatgpt       utm_source chatgpt.com (ChatGPT search adds it) or a
 //                 chatgpt.com / openai referrer
 //   outreach      utm_source outreach (our own emails), or an account made for
@@ -33,7 +37,7 @@
 // matched loosely ("chatgpt.co" was seen once).
 
 export const SIGNUP_SOURCE_KEYS = [
-  "app_store", "chatgpt", "outreach", "email", "instagram", "tiktok", "google",
+  "app_store", "creator_pitch", "chatgpt", "outreach", "email", "instagram", "tiktok", "google",
   "website", "other", "direct", "referral", "brand_invite", "unknown",
 ];
 
@@ -54,6 +58,7 @@ export function signupSourceJoin(schema, u = "u") {
   const inApp = `LOWER(COALESCE(sa.in_app, ''))`;
   const host = HOST("sa.referrer");
   const visit = `CASE
+      WHEN ${utm} = 'creator_pitch' THEN 'creator_pitch'
       WHEN ${host} IN ('admin.shopify.com', 'apps.shopify.com') THEN 'app_store'
       WHEN ${utm} LIKE '%chatgpt%' OR ${host} LIKE '%chatgpt.com' OR ${host} LIKE '%openai.com' THEN 'chatgpt'
       WHEN ${utm} = 'outreach' THEN 'outreach'
