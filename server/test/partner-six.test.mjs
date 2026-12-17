@@ -230,3 +230,13 @@ test("web research keeps the country the pages show, and none when they show non
   const text = "```json\n" + JSON.stringify([one("US"), { ...one("France"), url: "https://b.example.com/x" }, { ...one(undefined), url: "https://c.example.com/x" }]) + "\n```";
   assert.deepEqual(peopleIn(text).map((p) => p.country), ["US", "", ""]);
 });
+
+test("a published own-domain address is kept when the checker cannot tell", async () => {
+  const { addressAccepted } = await import("../lib/partner-web.js");
+  assert.equal(addressAccepted("valid", "ada@gmail.com", "https://ada.example.com/"), true);
+  assert.equal(addressAccepted("accept_all", "ada@example.com", "https://www.example.com/"), true);
+  assert.equal(addressAccepted("accept_all", "ada@example.com", "https://learn.example.com/course"), true);
+  assert.equal(addressAccepted("accept_all", "ada@gmail.com", "https://example.com/"), false);
+  assert.equal(addressAccepted("accept_all", "ada@notexample.com", "https://example.com/"), false);
+  assert.equal(addressAccepted("invalid", "ada@example.com", "https://example.com/"), false);
+});
