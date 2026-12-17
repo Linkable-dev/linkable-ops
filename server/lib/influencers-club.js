@@ -16,7 +16,12 @@
 
 const BASE = "https://api-dashboard.influencers.club";
 const DISCOVERY_PATH = "/public/v1/discovery/";
-const LOCATIONS_PATH = "/public/v1/discovery/classifier/locations/instagram/";
+const LOCATIONS_PATH = "/public/v1/discovery/classifier/locations/";
+// Where a search can run. The filter names are the provider's and differ by
+// platform (its v1 spec, read 17 Dec 2026): YouTube counts subscribers, dates
+// the last long video, and has no private accounts to leave out.
+export const PLATFORMS = ["instagram", "tiktok", "youtube"];
+const platformOf = (p) => (PLATFORMS.includes(p) ? p : "instagram");
 const CREDITS_PER_CREATOR = 0.01;
 
 // Policy rather than planning, so the model never gets to choose it: a private
@@ -58,18 +63,28 @@ export function buildFilters(query) {
     f.has_done_brand_deals = query.has_done_brand_deals;
   }
 
+  const platform = platformOf(query.platform);
+  const youtube = platform === "youtube";
+  // Instagram's name for a caption filter; the others call it something else.
+  if (platform !== "instagram" && f.keywords_in_captions) {
+    f[youtube ? "keywords_in_video_description" : "video_description"] = f.keywords_in_captions;
+    delete f.keywords_in_captions;
+  }
+  if (youtube && f.keywords_in_bio) { f.keywords_in_description = f.keywords_in_bio; delete f.keywords_in_bio; }
+  if (youtube && f.exclude_keywords_in_bio) { f.keywords_not_in_description = f.exclude_keywords_in_bio; delete f.exclude_keywords_in_bio; }
+
   const followers = {};
   if (query.followers_min > 0) followers.min = query.followers_min;
   if (query.followers_max > 0) followers.max = query.followers_max;
-  if (Object.keys(followers).length) f.number_of_followers = followers;
+  if (Object.keys(followers).length) f[youtube ? "number_of_subscribers" : "number_of_followers"] = followers;
 
   const engagement = { max: ENGAGEMENT_CEILING };
   if (query.engagement_min > 0) engagement.min = query.engagement_min;
   f.engagement_percent = engagement;
 
-  f.exclude_private_profile = true;
+  if (!youtube) f.exclude_private_profile = true;
   // The provider takes "any", "90" or "365" and nothing else.
-  f.last_post = ["90", "365"].includes(query.last_post) ? query.last_post : LAST_POST_WITHIN_DAYS;
+  f[youtube ? "last_upload_long_video" : "last_post"] = ["90", "365"].includes(query.last_post) ? query.last_post : LAST_POST_WITHIN_DAYS;
   f.type = ACCOUNT_TYPE;
 
   // The provider's location filter takes plain display names verbatim -
@@ -86,29 +101,31 @@ export function buildFilters(query) {
 // one - and the model will happily produce "UK", "England" and "Scotland" for a
 // brief that said United Kingdom. So names are checked against the dictionary
 // and the rejects are reported rather than silently sent.
-let locationCache = null;
+const locationCaches = new Map();
 
-export async function locationDictionary() {
-  if (locationCache) return locationCache;
+export async function locationDictionary(platform = "instagram") {
+  const where = platformOf(platform);
+  if (locationCaches.has(where)) return locationCaches.get(where);
   const key = discoveryKey();
   if (!key) throw new Error("INFLUENCERS_CLUB_SOURCING_API_KEY is not set");
-  const resp = await fetch(BASE + LOCATIONS_PATH, {
+  const resp = await fetch(`${BASE}${LOCATIONS_PATH}${where}/`, {
     headers: { Authorization: `Bearer ${key}` },
   });
   if (!resp.ok) throw new Error(`locations returned ${resp.status}`);
   const names = await resp.json();
   // Keyed upper-case so a lookup survives the provider changing its
   // capitalisation; the value is the name exactly as it must be sent.
-  locationCache = new Map(
+  const dict = new Map(
     (Array.isArray(names) ? names : []).map((n) => [String(n).trim().toUpperCase(), String(n).trim()])
   );
-  return locationCache;
+  locationCaches.set(where, dict);
+  return dict;
 }
 
-export async function resolveLocations(names) {
+export async function resolveLocations(names, platform = "instagram") {
   const wanted = (names || []).map((n) => String(n).trim()).filter(Boolean);
   if (!wanted.length) return { locations: [], dropped: [] };
-  const dict = await locationDictionary();
+  const dict = await locationDictionary(platform);
   const locations = [];
   const dropped = [];
   for (const name of wanted) {
@@ -124,13 +141,14 @@ export async function discover(query, limit) {
   if (!key) throw new Error("INFLUENCERS_CLUB_SOURCING_API_KEY is not set");
 
   // Resolved before the search so an unknown name cannot quietly widen it.
-  const { locations, dropped } = await resolveLocations(query.locations);
+  const platform = platformOf(query.platform);
+  const { locations, dropped } = await resolveLocations(query.locations, platform);
   const filters = buildFilters({ ...query, locations });
   const resp = await fetch(BASE + DISCOVERY_PATH, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({
-      platform: "instagram",
+      platform,
       filters,
       // The provider rejects a request without paging, and pages are
       // zero-indexed. Relevancy is its own ranking: paging deeper costs the
@@ -186,14 +204,22 @@ function normalise(account) {
 const ENRICH_PATH = "/public/v1/creators/enrich/handle/profile/";
 const CREDITS_PER_PROFILE = 0.2;
 
-export async function enrichProfile(handle, { fetchImpl = fetch } = {}) {
+export async function enrichProfile(handle, { fetchImpl = fetch, platform = "instagram" } = {}) {
+  const where = platformOf(platform);
   const key = discoveryKey();
   if (!key) throw new Error("INFLUENCERS_CLUB_SOURCING_API_KEY is not set");
-  const resp = await fetchImpl(BASE + ENRICH_PATH, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ handle, platform: "instagram", email_required: "must_have" }),
-  });
+  let resp;
+  try {
+    resp = await fetchImpl(BASE + ENRICH_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ handle, platform: where, email_required: "must_have" }),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    // No answer in time: stop the run, try again at the next one.
+    return { ok: false, code: "no_answer", stop: true, creditsSpent: 0 };
+  }
   const raw = await resp.text();
   let payload = {};
   try { payload = JSON.parse(raw); } catch { /* not JSON: an error page */ }
@@ -204,7 +230,14 @@ export async function enrichProfile(handle, { fetchImpl = fetch } = {}) {
     return { ok: false, code, stop, creditsSpent: 0 };
   }
   const r = payload.result || {};
-  const ig = r.instagram || {};
+  // The same answer on every platform, under its own name; YouTube calls the
+  // bio a description, the name a title and the followers subscribers.
+  const ig = r[where] || {};
+  if (where === "youtube") {
+    ig.biography = ig.description;
+    ig.full_name = ig.title;
+    ig.follower_count = ig.subscriber_count;
+  }
   return {
     ok: true,
     creditsSpent: Number(payload.credits_cost ?? CREDITS_PER_PROFILE),
@@ -214,10 +247,10 @@ export async function enrichProfile(handle, { fetchImpl = fetch } = {}) {
     biography: ig.biography || "",
     followers: Number(ig.follower_count) || 0,
     engagement: ig.engagement_percent ?? null,
-    category: ig.category || "",
+    category: ig.category || (Array.isArray(ig.niche_class) ? ig.niche_class.slice(0, 2).join(", ") : ""),
     verified: ig.is_verified === true,
     lastPostAt: ig.most_recent_post_date || null,
-    country: ig.country || "",
+    country: ig.country || ig.region || "",
     links: Array.isArray(ig.links_in_bio) ? ig.links_in_bio.map((l) => (typeof l === "string" ? l : l?.url)).filter(Boolean).slice(0, 5) : [],
   };
 }

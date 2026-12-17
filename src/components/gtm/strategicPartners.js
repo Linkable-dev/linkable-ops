@@ -60,3 +60,45 @@ export function invitedLine(r, friendlyDate = (d) => d) {
     r.link_expires_at && `link works until ${friendlyDate(r.link_expires_at)}`,
   ].filter(Boolean).join(" · ");
 }
+
+/** Where to look at a person, by where they were found. */
+export function profileLink(c) {
+  const h = encodeURIComponent(String(c.handle || ""));
+  if (c.platform === "tiktok") return { href: `https://www.tiktok.com/@${h}`, label: "Open TikTok", name: `@${c.handle}` };
+  if (c.platform === "youtube") return { href: `https://www.youtube.com/@${h}`, label: "Open YouTube", name: `@${c.handle}` };
+  if (c.platform === "web") return { href: c.source_url || `https://${c.handle}`, label: "Open page", name: c.handle };
+  return { href: `https://www.instagram.com/${h}/`, label: "Open Instagram", name: `@${c.handle}` };
+}
+
+/** "Audience" for a web find, followers or subscribers for the rest. */
+export function audienceWords(c) {
+  if (!c.followers) return "";
+  const n = Number(c.followers).toLocaleString("en-GB");
+  return c.platform === "youtube" ? `${n} subscribers` : c.platform === "web" ? `${n} members or subscribers` : `${n} followers`;
+}
+
+const money = (n) => `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** What the programme has cost so far, and per person. */
+export function costLine(cost) {
+  if (!cost) return "";
+  const spent = `${Number(cost.credits || 0).toFixed(2)} provider credits and ${money(cost.ai_usd || 0)} of Claude`;
+  if (cost.total == null) return `Spent so far: ${spent}. Set the credit rate in dollars on the Costs page to see the cost per partner.`;
+  const per = [
+    cost.per_written != null && `${money(cost.per_written)} per person written to`,
+    cost.per_activation != null && `${money(cost.per_activation)} per partner who started`,
+  ].filter(Boolean).join(", ");
+  return `Spent so far: ${money(cost.total)} (${spent})${per ? `. That is ${per}.` : ". Nobody has been written to yet."}`;
+}
+
+/** "Instagram 120 found, 40 written to · TikTok ..." */
+export function platformLine(list) {
+  return (list || []).filter((x) => x.found > 0)
+    .map((x) => `${x.platform === "web" ? "The web" : x.label} ${x.found} found, ${x.written} written to`).join(" · ");
+}
+
+export const SENTIMENT_TAGS = {
+  positive: { label: "Happy", color: "#16A34A" },
+  mixed: { label: "Mixed", color: "#B45309" },
+  negative: { label: "Unhappy", color: "#DC2626" },
+};

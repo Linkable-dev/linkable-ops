@@ -33,6 +33,8 @@ export async function claudeMessage({
   // output from models that refuse a forced tool).
   outputConfig,
   apiKey = process.env.ANTHROPIC_API_KEY,
+  // An AbortSignal, for a caller that must give up before its own time runs out.
+  signal,
 }) {
   if (!apiKey) throw new Error("ANTHROPIC_API_KEY not set");
 
@@ -56,6 +58,7 @@ export async function claudeMessage({
       "anthropic-version": "2023-06-01",
     },
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   });
 
   if (!res.ok) {

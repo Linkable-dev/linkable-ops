@@ -28,11 +28,14 @@ import { refreshInstagramToken } from "../lib/instagram-graph.js";
 import { classifyMissing } from "../lib/lead-classifier.js";
 import { refreshBalance } from "../lib/gtm-balance.js";
 import { readSettings as readTeamSettings } from "../lib/instagram-dm-queue.js";
-import { sendDue as sendDirectOutreach, trackOutcomes, claimRound } from "../lib/direct-outreach.js";
+import { sendDue as sendDirectOutreach, trackOutcomes, claimRound, PARTNER_LANE } from "../lib/direct-outreach.js";
 import { findFounders, moveToFounders, founderHolds } from "../lib/founder-address.js";
 import { collectNames, submitNames } from "../lib/founder-names.js";
 import { answerPending } from "../lib/outreach-answers.js";
 import { runPipeline as runStrategicPartners, holds as partnerHolds } from "../lib/strategic-partners.js";
+import { researchWeb, addressWebCandidates } from "../lib/partner-web.js";
+import { checkPlacements } from "../lib/partner-placements.js";
+import { sortPending as sortPartnerFeedback } from "../lib/partner-feedback.js";
 
 // Decides whether a campaign's per-campaign schedule says "fire now". Returns
 // null if not due, or { cap } for the per-invocation cap when due.
@@ -223,6 +226,47 @@ export function cronRoutes() {
     }
   });
 
+  // The rest of the partner work. Once a day, behind its own switch, a web
+  // search for communities, courses and newsletters: it can take most of the
+  // minute, so the run that does it does nothing else. Every other run: the
+  // pages partners put their link on (free), feedback that was kept but not
+  // sorted, and addresses for the people the web search found.
+  router.get("/partner-extras", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    const started = Date.now();
+    const out = {};
+    const part = (fn) => fn().catch((e) => ({ error: String(e.message).slice(0, 200) }));
+    out.web = await part(() => researchWeb());
+    if (!out.web.off && !out.web.skipped) return res.json(out);
+    // Each part stops starting new work at its time, so the slowest last
+    // item (three page reads and an address check) still ends inside a minute.
+    out.placements = await part(() => checkPlacements({ until: started + 10_000 }));
+    out.feedback = await part(() => sortPartnerFeedback({ until: started + 16_000 }));
+    out.addresses = await part(() => addressWebCandidates({ until: started + 20_000 }));
+    res.json(out);
+  });
+
+  // The strategic partners' own rounds of the sender, between the others
+  // (PARTNER_LANE in lib/direct-outreach.js). ?dry=1 lists and sends nothing.
+  router.get("/partner-outreach", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      const settings = await readTeamSettings();
+      const dryRun = req.query.dry === "1" || req.query.dry === "true";
+      const paused = settings.direct_send_paused === true;
+      const mine = dryRun || paused || req.query.force === "1" || await claimRound(new Date(), PARTNER_LANE);
+      // An email whose three brands are not written yet waits for a later round.
+      const wait = mine && !paused ? await partnerHolds().catch(() => new Set()) : new Set();
+      const result = mine
+        ? await sendDirectOutreach({ dryRun, paused, wait, lane: "partner", limit: 40 })
+        : { due: 0, sent: 0, already_ran: true };
+      res.json(result);
+    } catch (err) {
+      console.error("/cron/partner-outreach error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // Our own sender (lib/direct-outreach.js): the next step for everyone in
   // prospector_outbox who is due one. Several times a working day, so a day's
   // emails are spread out rather than sent in one burst. ?dry=1 lists what
@@ -245,10 +289,8 @@ export function cronRoutes() {
         founders = await moveToFounders({ dryRun }).catch((e) => ({ error: e.message }));
         hold = await founderHolds().catch(() => new Set());
       }
-      // Strategic partners whose next email has no brands written yet wait.
-      const wait = mine && !paused ? await partnerHolds().catch(() => new Set()) : new Set();
       const result = mine
-        ? await sendDirectOutreach({ dryRun, paused, hold, wait, limit: Math.min(parseInt(req.query.limit) || 40, 40) })
+        ? await sendDirectOutreach({ dryRun, paused, hold, limit: Math.min(parseInt(req.query.limit) || 40, 40) })
         : { due: 0, sent: 0, already_ran: true };
       if (founders) result.founders = founders;
       // Who joined Linkable since we wrote to them. A read of the product

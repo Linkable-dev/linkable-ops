@@ -101,11 +101,17 @@ test("when no calls are live the wording does not say brands are looking", () =>
 test("the plan's keywords are searched, high priority twice as often, UK and US apart", () => {
   assert.equal(SEARCHES.length, 14);
   assert.equal(SEARCHES.filter((s) => s.priority === "high").length, 10);
-  assert.deepEqual(nextSearch({}), { key: "0:UK", text: "Creator educator", country: "UK", runs: 0, weight: 0 });
-  assert.equal(nextSearch({ "0:UK": 1 }).key, "0:US");
-  // Every high keyword once in both countries: the mediums get their first turn.
+  assert.deepEqual(nextSearch({}), { key: "0:UK:instagram", text: "Creator educator", country: "UK", platform: "instagram", runs: 0, weight: 0 });
+  // Each platform in turn, then the other country.
+  assert.equal(nextSearch({ "0:UK:instagram": 1 }).key, "0:UK:tiktok");
+  assert.equal(nextSearch({ "0:UK:instagram": 1, "0:UK:tiktok": 1 }).key, "0:UK:youtube");
+  assert.equal(nextSearch({ "0:UK:instagram": 1, "0:UK:tiktok": 1, "0:UK:youtube": 1 }).key, "0:US:instagram");
+  // Every high keyword twice everywhere: the mediums get their first turn.
   const once = {};
-  SEARCHES.forEach((s, i) => { if (s.priority === "high") { once[`${i}:UK`] = 2; once[`${i}:US`] = 2; } });
+  SEARCHES.forEach((s, i) => {
+    if (s.priority !== "high") return;
+    for (const c of ["UK", "US"]) for (const p of ["instagram", "tiktok", "youtube"]) once[`${i}:${c}:${p}`] = 2;
+  });
   assert.equal(nextSearch(once).text, "Creator course");
   for (const s of SEARCHES) assert.ok(s.text.length >= 3 && s.text.length <= 150, s.text);
 });
