@@ -17,7 +17,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { supabase } from "./supabase.js";
 import { claudeMessage } from "./anthropic.js";
 import { hunterVerify } from "./founder-address.js";
-import { TABLE, COUNTRIES, QUALIFY_MODEL, kept, keep, patch, costOf, addAiSpend, readSettings } from "./strategic-partners.js";
+import { TABLE, COUNTRIES, kept, keep, patch, costOf, addAiSpend, readSettings } from "./strategic-partners.js";
 
 // We say who we are, as the main app does when it reads a brand's site.
 export const USER_AGENT = "Mozilla/5.0 (compatible; LinkableBot/1.0; +https://www.linkable.link/bot)";
@@ -159,6 +159,11 @@ export const WEB_TOPICS = [
   { kind: "micro", text: "educators who teach micro-influencers and small creators (under 10k followers) how to land their first paid brand collaborations" },
   { kind: "niche", text: "creators who teach other creators in one niche (travel, food, beauty, fashion, fitness, parenting or books) how to pitch and work with brands in that niche" },
 ];
+// Finding people is the small model's work (17 Dec 2026: the same look cost
+// about 4 cents on it and about 25 on the model that scores, and found people
+// just as fitting). Scoring each person stays on QUALIFY_MODEL.
+export const WEB_MODEL = "claude-haiku-5-5";
+const WEB_PRICE = { in: 0.1, out: 0.5 };
 const WEB_PEOPLE = 6;
 const WEB_SEARCHES = 4;
 // The web is where these people are found (Luca, 17 Dec 2026), so it runs
@@ -260,7 +265,7 @@ export async function researchWeb({ ask = claudeMessage, now = new Date(), force
   await keep("partner_web_state", { ...state, day: day(now), count: today + 1, runs: { ...(state.runs || {}), [pick.key]: pick.runs + 1 } });
 
   const res = await ask({
-    model: QUALIFY_MODEL,
+    model: WEB_MODEL,
     system: WEB_RULES,
     maxTokens: 6000,
     temperature: null, // not accepted by this model
@@ -272,7 +277,7 @@ export async function researchWeb({ ask = claudeMessage, now = new Date(), force
     }],
     signal: AbortSignal.timeout(50_000),
   });
-  const cost = costOf(res.usage) + (Number(res.usage?.server_tool_use?.web_search_requests) || 0) * 0.01;
+  const cost = costOf(res.usage, WEB_PRICE) + (Number(res.usage?.server_tool_use?.web_search_requests) || 0) * 0.01;
   await addAiSpend(cost, now);
   // A turn the service paused part-way has no list yet; it is not resumed
   // (the function has a minute) and tomorrow's search starts afresh.
