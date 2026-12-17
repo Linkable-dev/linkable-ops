@@ -246,6 +246,19 @@ export function cronRoutes() {
     res.json(out);
   });
 
+  // The addresses of the people web research found, in a slot of their own:
+  // on the hours research runs, /partner-extras has no time left for them.
+  // Each person is at most three page reads and one address check, so new
+  // ones stop being started with time to finish inside the minute.
+  router.get("/partner-addresses", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      res.json(await addressWebCandidates({ limit: 10, until: Date.now() + 22_000 }));
+    } catch (e) {
+      res.status(500).json({ error: String(e.message).slice(0, 200) });
+    }
+  });
+
   // The strategic partners' own rounds of the sender, between the others
   // (PARTNER_LANE in lib/direct-outreach.js). ?dry=1 lists and sends nothing.
   router.get("/partner-outreach", async (req, res) => {
