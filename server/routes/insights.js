@@ -9,7 +9,8 @@ import { cloudSqlQuery, getCloudSqlPool } from "../lib/cloudsql.js";
 import { supabase } from "../lib/supabase.js";
 import { getDefaultTeamId } from "../automation/conversation-state.js";
 import { blogDb } from "../lib/blog-supabase.js";
-import { commissionEarnedSql, CARD_PLAN_SQL, CARD_PLAN_TITLES, formatMoney } from "../lib/mainAppSql.js";
+import { commissionEarnedSql, CARD_PLAN_SQL, CARD_PLAN_TITLES, formatMoney, trialLacksCardSql } from "../lib/mainAppSql.js";
+import { cardTrialSwitchOn } from "../lib/featureSwitches.js";
 import { mainAppSchema } from "../lib/mainAppSchema.js";
 import { signupSourceJoin } from "../lib/signupSource.js";
 import { draftNudge, isEmailable } from "../lib/nudge-writer.js";
@@ -467,6 +468,8 @@ async function brand360(userId) {
   // Campaigns are products rows with is_campaign (#376); the catalogue is
   // shop_products. Before that, every products row was both.
   const campaignOnly = schema.isCampaign ? "AND p.is_campaign = true" : "";
+  // A trial with no card behind it is no trial while card_trial is on (row 227).
+  const cardTrialOn = await cardTrialSwitchOn();
   const { rows: profileRows } = await cloudSqlQuery(`
     SELECT u.id AS user_id, u.email, u.created AS user_created, u.account_id, u.shopify_shop, u.deleted AS user_deleted,
            (u.deleted = 'infinity'::timestamptz) AS active,
@@ -475,6 +478,7 @@ async function brand360(userId) {
            b.logo_pic_name, b.trial_plan_name, b.trial_days, b.trial_interval, b.trial_activation_date, b.trial_expiration_date,
            b.startup_programme, COALESCE(b.hidden, false) AS hidden, b.stripe_customer_id, b.default_payment_method_id,
            b.shopify_shop_default_currency,
+           ${trialLacksCardSql(schema)} AS trial_lacks_card, ${cardTrialOn ? "true" : "false"} AS card_trial_on,
            (SELECT MAX(t.created) FROM tokens t WHERE t.user_id = u.id::text AND COALESCE(t.state, '') NOT LIKE 'admin_impersonation%') AS last_sign_in,
            src.source, src.source_detail
     FROM users u JOIN brands b ON b.user_id = u.id

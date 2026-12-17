@@ -1575,6 +1575,10 @@ function StatePill({ text, color }) {
 //   {Plan} · Trial offered · Nd         (blue)   — Linkable grant not yet started
 //   {Plan} · Trial expired              (grey)   — Linkable grant lapsed, no plan
 //   Free                                (muted)  — chose shopify_free_plan
+//   Free · trial without a card         (muted)  — a trial on the brand row with
+//                                                  no card, plan or grant behind
+//                                                  it: the app reads it as Free
+//                                                  while card_trial is on (row 227)
 //   No plan · not subscribed            (muted)  — never subscribed
 //
 // The "(test)" tag marks a test-mode subscription (staff/dev store) that never
@@ -1764,6 +1768,23 @@ function SubscriptionCell({ row, theme }) {
       sub = "Trial expired";
       color = theme.textMuted;
       title = grant.title;
+    }
+  } else if (row.trial_lacks_card) {
+    // The card-less sign-up trial of before 10 Dec: no card, plan or grant
+    // behind it. While the trial needs a card (switch card_trial) the app reads
+    // the brand as Free and counts nothing down, so this cell says the same.
+    const ends = trialExpMs ? new Date(trialExpMs).toLocaleDateString() : null;
+    if (row.card_trial_on !== false) {
+      label = "Free";
+      sub = "Trial without a card";
+      color = theme.textMuted;
+      title = `Free in the app: the trial from sign up${ends ? ` (on the brand until ${ends})` : ""} has no card, plan or grant behind it, so it gives nothing while "Free trial needs a card" is on. Choosing a plan with a card starts the trial with the days left.`;
+    } else {
+      const daysLeft = trialExpMs ? Math.max(0, Math.ceil((trialExpMs - now) / 86_400_000)) : 0;
+      label = "Free trial";
+      sub = `Trial · ${daysLeft} day${daysLeft === 1 ? "" : "s"} left · no card`;
+      color = "#F59E0B";
+      title = `Trial without a card${ends ? ` until ${ends}` : ""}: nothing is charged when it ends, the brand goes back to Free.`;
     }
   } else if (accountId === "shopify_free_plan" || accountId === "free_plan") {
     label = "Free";
