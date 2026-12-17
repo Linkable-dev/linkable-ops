@@ -4,7 +4,7 @@ import { SEQUENCES, ACQUISITION_SEQUENCE, PARTNER_SEQUENCE, LANES, compose, next
 import {
   VERTICALS, TOTAL, WEIGHTS, SEARCHES, DEFAULTS, LIMITS, QUALIFY_AT, PRIORITY_AT,
   cellShare, nextSearch, verdict, creatorProblem, outboxRow, signupLink, pickBrands, brandLines,
-  roomToday, chooseCreators, settingProblem, kpiRow, lastPostWords,
+  roomToday, chooseCreators, settingProblem, kpiRow, lastPostWords, brandsFor,
 } from "../lib/creator-acquisition.js";
 import { kpiCell, KPI_COLUMNS, runSummary, acquisitionCostLine } from "../../src/components/gtm/creatorAcquisition.js";
 
@@ -256,4 +256,12 @@ test("the last post is given to the scorer as days ago, so it needs no calendar"
   assert.equal(lastPostWords("2027-01-19T08:00:00Z", now), "1 day ago");
   assert.equal(lastPostWords("2027-01-08T10:00:00Z", now), "12 days ago");
   assert.equal(lastPostWords(null, now), "unknown");
+});
+
+test("brands are read with the blank 'removed by', which is how a live brand is stored", async () => {
+  let sql = "";
+  const rows = await brandsFor("beauty", "UK", async (text, params) => { sql = text; return { rows: [{ name: "A", country: params[1] }] }; });
+  assert.equal(rows[0].country, "GB");
+  assert.doesNotMatch(sql, /removed_by is null/);
+  assert.match(sql, /coalesce\(removed_by, ''\) = ''/);
 });

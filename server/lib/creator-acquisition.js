@@ -477,7 +477,7 @@ export async function qualifyCandidates({ ask = claudeMessage, limit = QUALIFY_P
 export async function brandsFor(vertical, country, query = cloudSqlQuery) {
   const { rows } = await query(
     `select name, country from pitch_brands
-      where deleted = '-infinity' and removed_by is null and category = $1
+      where deleted = '-infinity' and coalesce(removed_by, '') = '' and category = $1
         and name <> '' and length(name) <= 40 and name !~ '[@/|]'
         and (declined_until is null or declined_until < now())
       order by (country = $2) desc, contact_verified desc, is_target desc, updated desc
