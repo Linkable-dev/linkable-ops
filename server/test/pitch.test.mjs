@@ -94,20 +94,36 @@ test("the summary counts sent pitches in the period and the paying rate", async 
   assert.equal(all.body.days, null);
 });
 
-test("daily pages through the days in the admin's time zone, bound as a parameter", async (t) => {
+test("daily pages, sorts and filters the days of a period in the admin's time zone", async (t) => {
   const seen = [];
   const request = await serve(t, async (sql, params) => {
     seen.push({ sql, params });
     return /AS n/.test(sql) ? { rows: [{ n: 74 }] } : { rows: [{ day: "2026-12-17", sent: 56 }] };
   });
-  const r = await request("/daily?limit=7&offset=14&tz=Europe/Rome");
+  const r = await request("/daily?days=30&limit=7&offset=14&tz=Europe/Rome&sortBy=sent&sortDir=asc&filter[replied]=>=2&filter[bogus]=1");
   assert.equal(r.status, 200);
   assert.equal(r.body.total, 74);
   assert.equal(r.body.items[0].day, "2026-12-17");
-  assert.deepEqual(seen.find((q) => /generate_series/.test(q.sql)).params, ["Europe/Rome", 7, 14]);
+  const list = seen.find((q) => /LIMIT/.test(q.sql));
+  assert.deepEqual(list.params, ["Europe/Rome", 30, 2, 7, 14]);
+  assert.match(list.sql, /WHERE d\.replied >= \$3 ORDER BY d\.sent ASC NULLS FIRST, d\.day DESC LIMIT \$4 OFFSET \$5/);
+  assert.deepEqual(seen.find((q) => /AS n/.test(q.sql)).params, ["Europe/Rome", 30, 2]);
   seen.length = 0;
-  await request("/daily?tz=x';drop table pitches;--");
+  await request("/daily?tz=x';drop table pitches;--&sortBy=x;drop table pitches");
   for (const q of seen) { assert.equal(q.params[0], "UTC"); assert.doesNotMatch(q.sql, /drop table/i); }
+  assert.match(seen.find((q) => /LIMIT/.test(q.sql)).sql, /b\.first::timestamp/);
+});
+
+test("the daily summary adds the period up, counts a creator once, and lists its days", async (t) => {
+  const request = await serve(t, async (sql) => (!/generate_series/.test(sql)
+    ? { rows: [{ creators: 3, brands: 9 }] }
+    : { rows: [{ day: "2026-12-16", sent: 4, creators: 2, brands: 4, viewed: 1, replied: 0, accepted: 0, trials: 0, paying: 0 },
+               { day: "2026-12-17", sent: 6, creators: 2, brands: 6, viewed: 2, replied: 1, accepted: 0, trials: 0, paying: 0 }] }));
+  const r = await request("/daily/summary?days=2&tz=Europe/Rome");
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.totals, { sent: 10, creators: 3, brands: 9, viewed: 3, replied: 1, accepted: 0, trials: 0, paying: 0 });
+  assert.equal(r.body.day_count, 2);
+  assert.equal(r.body.series.length, 2);
 });
 
 test("daily falls back to UTC for a time zone the database does not know", async (t) => {
@@ -125,6 +141,7 @@ test("a database without Pitch says so instead of failing", async (t) => {
   assert.deepEqual((await request("/summary")).body, { available: false });
   assert.deepEqual((await request("/pitches")).body, { available: false, view: "sent", items: [], total: 0 });
   assert.deepEqual((await request("/daily")).body, { available: false, items: [], total: 0 });
+  assert.deepEqual((await request("/daily/summary")).body, { available: false });
   assert.deepEqual((await request("/creators")).body, { available: false, view: "all", items: [], total: 0 });
   const w = await request(`/creators/${ID}`, "PATCH", { weekly: true });
   assert.equal(w.status, 409);
