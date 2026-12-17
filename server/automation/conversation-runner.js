@@ -36,7 +36,8 @@ import { supabase } from "../lib/supabase.js";
 import { cancelPendingTouches } from "./sequencer.js";
 
 import { sandboxRecipient } from "../lib/outbound-sandbox.js";
-import { onReply as directReply, onStop as directStop, onEmailEvent as directEmailEvent } from "../lib/direct-outreach.js";
+import { onReply as directReply, onStop as directStop, onEmailEvent as directEmailEvent, passOn } from "../lib/direct-outreach.js";
+import { onPartnerFeedback } from "../lib/partner-feedback.js";
 import { answerPerson } from "../lib/outreach-answers.js";
 import { readSettings as readTeamSettings } from "../lib/instagram-dm-queue.js";
 
@@ -183,6 +184,26 @@ export async function handleInbound(payload) {
   // Auto-replies: log and bail.
   if (looksLikeAutoReply(norm.headers, bodyText)) {
     return { ignored: "auto-reply", from: norm.from_email };
+  }
+
+  // A strategic partner answering the app's "How is pitching going?": kept
+  // and sorted for the product team (lib/partner-feedback.js), and passed on
+  // to the creator team's mailbox. Anything else carries on below.
+  if (norm.from_email) {
+    try {
+      const cleaned = extractReplyBody(norm) || bodyText;
+      if (!looksLikeOptOut(cleaned || "")) {
+        const feedback = await onPartnerFeedback({
+          fromEmail: norm.from_email, subject: norm.subject, text: cleaned, messageId: norm.message_id || null,
+          forward: ({ email, subject, text, category }) => passOn({
+            fromEmail: email, subject, text, label: category ? `Partner feedback (${category})` : "Partner feedback",
+          }),
+        });
+        if (feedback) return { action: "partner-feedback", ...feedback, from: norm.from_email };
+      }
+    } catch (err) {
+      console.error("partner feedback inbound failed:", err.message);
+    }
   }
 
   // One of the people our own sender wrote to (lib/direct-outreach.js): their

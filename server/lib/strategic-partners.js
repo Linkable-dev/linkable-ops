@@ -7,7 +7,8 @@
 //
 // This file is the part before the invitation, in the plan's order:
 //   find     - searches Influencers Club with the plan's keywords
-//              (0.01 credits each), UK and US apart.
+//              (0.01 credits each), UK and US apart, on Instagram, TikTok
+//              and YouTube in turn.
 //   enrich   - bio, a confirmed address and the date of the last post
 //              (0.2 credits each). No post in 30 days: left out.
 //   qualify  - Claude scores five things from 0 to 100; the weights, the
@@ -20,6 +21,11 @@
 // A yes to those emails gets a private invitation link from the reply
 // (lib/outreach-answers.js). What happens after the link is the main app's.
 //
+// Beside this file: people found on the web (lib/partner-web.js), the pages
+// partners put their link on (lib/partner-placements.js), what partners tell
+// us, sorted (lib/partner-feedback.js), and the partners' own rounds of the
+// sender (PARTNER_LANE in lib/direct-outreach.js).
+//
 // Two team settings, both OFF until somebody turns them on:
 //   partner_pipeline   - find, enrich and qualify by itself (spends credits).
 //   partner_auto_send  - enrol qualified people without a person's Send.
@@ -29,7 +35,7 @@
 import { supabase } from "./supabase.js";
 import { cloudSqlQuery } from "./cloudsql.js";
 import { claudeMessage, cachedSystem } from "./anthropic.js";
-import { discover, enrichProfile, COSTS } from "./influencers-club.js";
+import { discover, enrichProfile, COSTS, PLATFORMS } from "./influencers-club.js";
 import { PARTNER_SEQUENCE } from "./direct-outreach.js";
 
 export const TABLE = "strategic_partner_candidates";
@@ -37,12 +43,10 @@ const SPEND = "strategic_partner_spend";
 const SETTINGS = "prospector_settings";
 const OUTBOX = "prospector_outbox";
 
-// End of week 8 targets, from the plan. Two of its targets are not here
-// because nothing records them yet: permanent link placements (75) and
-// brand trials and paying brands that came from these pitches (100 and 30).
+// End of week 8 targets, from the plan.
 export const GOALS = {
-  reached: 500, activations: 200, activePartners: 150, publishing: 100,
-  referred: 2000, payingReferred: 100, monthlyPitches: 7500,
+  reached: 500, activations: 200, activePartners: 150, publishing: 100, placements: 75,
+  referred: 2000, payingReferred: 100, monthlyPitches: 7500, brandTrials: 100, payingBrands: 30,
 };
 
 // New people written to per week (the plan's table).
@@ -62,6 +66,8 @@ export const PER_COUNTRY = GOALS.reached / 2;
 export const DEFAULTS = {
   partner_pipeline: false,
   partner_auto_send: false,
+  // Web research for communities, courses and newsletters (lib/partner-web.js).
+  partner_web_research: false,
   partner_daily_credits: 8,
   partner_daily_new: 30,
 };
@@ -121,12 +127,12 @@ export async function saveSetting(key, value, admin) {
   return readSettings();
 }
 
-async function kept(key) {
+export async function kept(key) {
   const { data } = await supabase.from(SETTINGS).select("value").eq("key", key).maybeSingle();
   return data?.value ?? null;
 }
 
-async function keep(key, value) {
+export async function keep(key, value) {
   const { error } = await supabase.from(SETTINGS).upsert({ key, value, updated_at: new Date().toISOString() }, { onConflict: "key" });
   if (error) console.error(`[strategic-partners] saving ${key} failed:`, error.message);
 }
@@ -140,15 +146,23 @@ export async function spentToday(now = new Date()) {
   return Number(data?.credits) || 0;
 }
 
-async function addSpend(credits, now = new Date()) {
-  if (!(credits > 0)) return;
-  const before = await spentToday(now);
+/** The day's ledger: the provider's credits and what Claude cost in dollars. */
+export async function addSpend(credits, now = new Date(), aiUsd = 0) {
+  if (!(credits > 0) && !(aiUsd > 0)) return;
+  const { data } = await supabase.from(SPEND).select("credits,ai_usd").eq("day", day(now)).maybeSingle();
   const { error } = await supabase.from(SPEND).upsert(
-    { day: day(now), credits: Math.round((before + credits) * 1000) / 1000, updated_at: new Date().toISOString() },
+    {
+      day: day(now),
+      credits: Math.round(((Number(data?.credits) || 0) + (credits > 0 ? credits : 0)) * 1000) / 1000,
+      ai_usd: Math.round(((Number(data?.ai_usd) || 0) + (aiUsd > 0 ? aiUsd : 0)) * 10000) / 10000,
+      updated_at: new Date().toISOString(),
+    },
     { onConflict: "day" },
   );
   if (error) console.error("[strategic-partners] recording the spend failed:", error.message);
 }
+
+export const addAiSpend = (usd, now = new Date()) => addSpend(0, now, usd);
 
 // ---------------------------------------------------------------- finding --
 
@@ -158,19 +172,29 @@ export function nextSearch(state = {}) {
   let best = null;
   SEARCHES.forEach((s, i) => {
     for (const country of Object.keys(COUNTRIES)) {
-      const key = `${i}:${country}`;
-      const runs = Number(state[key]) || 0;
-      const weight = s.priority === "high" ? runs : runs * 2 + 1;
-      if (!best || weight < best.weight) best = { key, text: s.text, country, runs, weight };
+      for (const platform of PLATFORMS) {
+        const key = `${i}:${country}:${platform}`;
+        const runs = Number(state[key]) || 0;
+        // A tie goes to the platform searched least so far, so the rounds
+        // take each platform in turn.
+        const weight = (s.priority === "high" ? runs : runs * 2 + 1) + platformRuns(state, platform) / 1000;
+        if (!best || weight < best.weight) best = { key, text: s.text, country, platform, runs, weight };
+      }
     }
   });
   return best;
 }
 
-async function allHandles() {
+function platformRuns(state, platform) {
+  let n = 0;
+  for (const [key, runs] of Object.entries(state)) if (key.endsWith(`:${platform}`)) n += Number(runs) || 0;
+  return n;
+}
+
+async function allHandles(platform) {
   const out = [];
   for (let from = 0; from < 20000; from += 1000) {
-    const { data, error } = await supabase.from(TABLE).select("handle").range(from, from + 999);
+    const { data, error } = await supabase.from(TABLE).select("handle").eq("platform", platform).range(from, from + 999);
     if (error) throw new Error(error.message);
     out.push(...(data || []).map((r) => r.handle));
     if (!data || data.length < 1000) break;
@@ -188,8 +212,9 @@ export async function findCandidates({ budget, search = discover, now = new Date
   const value = await kept("partner_search_state");
   const state = value && typeof value === "object" ? value : {};
   const pick = nextSearch(state);
-  const known = await allHandles();
+  const known = await allHandles(pick.platform);
   const found = await search({
+    platform: pick.platform,
     ai_search: pick.text, locations: [COUNTRIES[pick.country]],
     followers_min: FOLLOWERS.min, followers_max: FOLLOWERS.max, engagement_min: MIN_ENGAGEMENT,
     // The provider's shortest window; the 30 days are checked on the profile.
@@ -200,20 +225,20 @@ export async function findCandidates({ budget, search = discover, now = new Date
 
   const seen = new Set(known);
   const rows = found.creators.filter((c) => !seen.has(c.handle)).map((c) => ({
-    handle: c.handle, country: pick.country, search: pick.text, full_name: c.full_name,
+    handle: c.handle, platform: pick.platform, country: pick.country, search: pick.text, full_name: c.full_name,
     followers: c.followers, engagement: c.engagement, status: "found",
     credits: COSTS.CREDITS_PER_CREATOR,
   }));
   if (rows.length) {
-    const { error } = await supabase.from(TABLE).upsert(rows, { onConflict: "handle", ignoreDuplicates: true });
+    const { error } = await supabase.from(TABLE).upsert(rows, { onConflict: "platform,handle", ignoreDuplicates: true });
     if (error) throw new Error(error.message);
   }
-  return { search: pick.text, country: pick.country, found: rows.length, credits: found.creditsSpent };
+  return { search: pick.text, platform: pick.platform, country: pick.country, found: rows.length, credits: found.creditsSpent };
 }
 
 // ---------------------------------------------------------------- enriching --
 
-async function patch(id, fields) {
+export async function patch(id, fields) {
   const { error } = await supabase.from(TABLE).update({ ...fields, updated_at: new Date().toISOString() }).eq("id", id);
   if (error) throw new Error(error.message);
 }
@@ -233,13 +258,13 @@ export function profileProblem(got, now = new Date()) {
 export async function enrichCandidates({ budget, lookup = enrichProfile, limit = ENRICH_PER_RUN, now = new Date(), until = Infinity } = {}) {
   const most = Math.min(limit, Math.floor(budget / COSTS.CREDITS_PER_PROFILE));
   if (most < 1) return { skipped: "the day’s credits are used" };
-  const { data, error } = await supabase.from(TABLE).select("id,handle,credits").eq("status", "found")
-    .order("found_at", { ascending: true }).limit(most);
+  const { data, error } = await supabase.from(TABLE).select("id,handle,platform,credits").eq("status", "found")
+    .in("platform", PLATFORMS).order("found_at", { ascending: true }).limit(most);
   if (error) throw new Error(error.message);
   const out = { looked: 0, kept: 0, credits: 0 };
   for (const row of data || []) {
     if (Date.now() > until) break;
-    const got = await lookup(row.handle);
+    const got = await lookup(row.handle, { platform: row.platform });
     if (!got.ok) {
       // Stopped by the provider (no credits, the day's limit, fair use):
       // leave everyone as they are and try again at the next run.
@@ -269,12 +294,13 @@ export async function enrichCandidates({ budget, lookup = enrichProfile, limit =
 
 // The plan's five criteria and their weights (they add up to 100).
 export const WEIGHTS = { audience: 35, authority: 25, alignment: 20, engagement: 10, distribution: 10 };
+export const PLATFORM_NAMES = { instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube", web: "the web" };
 export const QUALIFY_AT = 80;
 export const PRIORITY_AT = 90;
 
 const QUALIFY_RULES = `You help Linkable choose who to invite as a creator partner. Linkable's tool Pitch helps creators find brands, reach the decision-maker there and send personalised pitches. We are looking for people whose audience is OTHER content creators and who already teach them how to earn from brands: creator educators, creator and influencer coaches, owners of creator communities, people who make content about the creator economy, and people who sell creator courses or resources. A person who is only a creator themselves, a brand, an agency selling to brands, or a business coach for non-creators is not who we want.
 
-You are given one Instagram profile: name, bio, category, followers, engagement rate, links. Judge only from what is written there. Do not assume anything the profile does not show.
+You are given one profile, from Instagram, TikTok or YouTube (name, bio, category, followers, engagement rate, links) or from the public web (a community, course, newsletter or site, with a description of it). Judge only from what is written there. Do not assume anything the profile does not show.
 
 Score each from 0 to 100:
 - audience: how much of their audience is content creators, influencers, UGC creators, affiliates or people trying to become one.
@@ -287,7 +313,7 @@ segment: the one that fits best: "educator" (teaches creators through content), 
 
 first_name: the person's first name when the profile's name is plainly a person's name; otherwise an empty string.
 
-topic: what their content teaches creators, as a short phrase that completes the sentence "We came across your content on ___". 3 to 8 words, lower case, no full stop, no numbers, no brand names, no handle, built only from their bio. Examples: "pitching brands as a UGC creator", "landing paid brand deals", "growing as a micro influencer".
+topic: what their content teaches creators, as a short phrase that completes the sentence "We came across your content on ___". 3 to 8 words, lower case, no full stop, no numbers, no brand names, no handle, built only from their bio or description. Examples: "pitching brands as a UGC creator", "landing paid brand deals", "growing as a micro influencer".
 
 reason: one plain sentence a colleague can read to see why you scored it this way.`;
 
@@ -363,7 +389,19 @@ export function verdict(out, profile = {}) {
 }
 
 function profileText(row) {
+  if (row.platform === "web") {
+    return [
+      "Found on: the public web",
+      `Page: ${row.source_url || row.handle}`,
+      `Name: ${row.full_name || "(none)"}`,
+      `Country: ${COUNTRIES[row.country] || row.country}`,
+      `Kind: ${row.category || "(none)"}`,
+      `Audience size: ${row.followers || "unknown"}`,
+      `Description:\n${row.biography || "(empty)"}`,
+    ].join("\n");
+  }
   return [
+    `Found on: ${PLATFORM_NAMES[row.platform] || "Instagram"}`,
     `Handle: @${row.handle}`,
     `Name: ${row.full_name || "(none)"}`,
     `Country: ${COUNTRIES[row.country] || row.country}`,
@@ -376,13 +414,13 @@ function profileText(row) {
   ].join("\n");
 }
 
-const costOf = (usage) => {
+export const costOf = (usage) => {
   const u = usage || {};
   return ((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1) / 1e6 * PRICE.in
     + (u.output_tokens || 0) / 1e6 * PRICE.out;
 };
 
-async function askJson(ask, system, content, schema) {
+export async function askJson(ask, system, content, schema) {
   const res = await ask({
     model: QUALIFY_MODEL,
     system: cachedSystem(system),
@@ -412,6 +450,7 @@ export async function qualifyCandidates({ ask = claudeMessage, limit = QUALIFY_P
       break; // the key or the service: the next run tries again
     }
     out.read += 1;
+    await addAiSpend(got.cost);
     if (!got.answer) {
       await patch(row.id, { status: "rejected", reason: "The profile could not be judged.", ai_cost_usd: got.cost, qualified_at: new Date().toISOString() });
       out.rejected += 1;
@@ -500,6 +539,9 @@ async function enrolOne(c, { query }) {
   if (stopped?.[0]) return skip(c, "They asked us not to write to them.");
   const { data: there } = await supabase.from(OUTBOX).select("id").ilike("to_email", email).limit(1);
   if (there?.[0]) return skip(c, "We have already written to this address.");
+  // The app's own list of people who asked for no email (email_opt_outs).
+  const { rows: asked } = await query("select 1 from email_opt_outs where email = $1 limit 1", [email], "prod");
+  if (asked.length) return skip(c, "They asked us not to write to them.");
   // Already on Linkable: an invitation to join would read as a mistake.
   const { rows } = await query("select 1 from users where lower(email) = $1 and deleted = 'infinity' limit 1", [email], "prod");
   if (rows.length) return skip(c, "They are already on Linkable.");
@@ -751,6 +793,7 @@ export async function prepareBrandEmails({ ask = claudeMessage, query = cloudSql
       const who = cand ? profileText(cand) : `Handle: @${row.handle}\nCountry: ${v.country || ""}`;
       try {
         const got = await askJson(ask, BRAND_RULES, `The person:\n${who}\nWhat they teach: ${v.topic || ""}\n\nThe brands:\n${listText(source.kind, source.listed)}`, BRAND_SCHEMA);
+        await addAiSpend(got.cost, now);
         picks = got.answer?.picks;
         problem = brandPicksProblem(picks, source.listed, source.kind);
       } catch (err) {
@@ -825,7 +868,7 @@ export const VIEWS = {
   rejected: ["rejected", "no_email", "skipped"],
 };
 
-const LIST_COLUMNS = "id,handle,country,full_name,first_name,followers,engagement,status,email,biography,category,"
+const LIST_COLUMNS = "id,handle,platform,source_url,country,full_name,first_name,followers,engagement,status,email,biography,category,"
   + "scores,score,segment,reason,topic,skip_reason,outbox_id,found_at,qualified_at,enrolled_at,decided_by";
 
 /** One view of the candidates, paged by the server. */
@@ -847,6 +890,18 @@ export async function listCandidates({ view = "qualified", limit = 25, offset = 
   return { view, items, total: count || 0 };
 }
 
+async function platformCounts() {
+  const out = [];
+  for (const platform of [...PLATFORMS, "web"]) {
+    out.push({
+      platform, label: PLATFORM_NAMES[platform],
+      found: await countWhere((q) => q.eq("platform", platform)),
+      written: await countWhere((q) => q.eq("platform", platform).eq("status", "enrolled")),
+    });
+  }
+  return out;
+}
+
 async function countWhere(build) {
   const { count } = await build(supabase.from(TABLE).select("id", { count: "exact", head: true }));
   return count || 0;
@@ -863,6 +918,16 @@ export async function partnerNumbers(query = cloudSqlQuery, target = "prod") {
      ), recent as (
        select x.creator_user_id as user_id, count(*) as n from pitches x
         where x.sent_at >= now() - interval '30 days' group by 1
+     ), creators as (
+       select user_id from partners union select user_id from referred
+     ), won as (
+       -- Brands that opened an account from one of these creators' pitches:
+       -- the brand acted on the pitch, or signed up through it.
+       select x.brand_user_id as user_id from pitches x join creators c on c.user_id = x.creator_user_id
+        where x.brand_user_id is not null and x.deleted = '-infinity'
+       union
+       select b.referee_user_id from brand_referrals b join creators c on c.user_id = b.referrer_user_id
+        where b.referral_code = 'pitch' and b.referee_user_id is not null
      )
      select
        (select count(*) from partner_invites where programme = 'strategic') as invited,
@@ -875,7 +940,14 @@ export async function partnerNumbers(query = cloudSqlQuery, target = "prod") {
             (c.plan = 'founding' and c.status = 'paid') or
             (c.plan = 'pro' and c.stripe_subscription_id is not null and c.status in ('active', 'past_due'))))) as paying_referred,
        (select coalesce(sum(c.n), 0) from partners p join recent c on c.user_id = p.user_id) as partner_pitches,
-       (select coalesce(sum(c.n), 0) from referred f join recent c on c.user_id = f.user_id) as referred_pitches`, [], target);
+       (select coalesce(sum(c.n), 0) from referred f join recent c on c.user_id = f.user_id) as referred_pitches,
+       (select count(*) from won w where
+          exists (select 1 from app_subscriptions s where s.user_id::text = w.user_id::text and not coalesce(s.test, false))
+          or exists (select 1 from brands br where br.user_id = w.user_id and br.trial_activation_date is not null)) as brand_trials,
+       (select count(*) from won w where exists (
+          select 1 from app_subscriptions s where s.user_id::text = w.user_id::text and not coalesce(s.test, false) and (
+            (s.provider = 'stripe' and s.stripe_status in ('active', 'past_due')) or
+            (s.provider = 'shopify' and s.status = 'ACTIVE' and (s.trial_ends_at is null or s.trial_ends_at < now()))))) as paying_brands`, [], target);
   const r = rows[0] || {};
   const n = (v) => Number(v) || 0;
   return {
@@ -883,7 +955,40 @@ export async function partnerNumbers(query = cloudSqlQuery, target = "prod") {
     referred: n(r.referred), payingReferred: n(r.paying_referred),
     partnerPitches: n(r.partner_pitches), referredPitches: n(r.referred_pitches),
     monthlyPitches: n(r.partner_pitches) + n(r.referred_pitches),
+    brandTrials: n(r.brand_trials), payingBrands: n(r.paying_brands),
   };
+}
+
+/**
+ * What the programme has cost and what that is per person. Credits are
+ * valued at the rate on the Costs page (provider_costs in the main app); with
+ * no rate there, or one not in dollars, the total is left out, not guessed.
+ * Pure.
+ */
+export function costPer({ credits = 0, aiUsd = 0, rate = null, currency = "" } = {}, { written = 0, activations = 0 } = {}) {
+  const known = Number.isFinite(rate) && rate >= 0 && currency === "USD";
+  const round = (n) => Math.round(n * 100) / 100;
+  const total = known ? round(credits * rate + aiUsd) : null;
+  return {
+    credits: Math.round(credits * 100) / 100, ai_usd: round(aiUsd), rate: known ? rate : null,
+    total,
+    per_written: total != null && written > 0 ? round(total / written) : null,
+    per_activation: total != null && activations > 0 ? round(total / activations) : null,
+  };
+}
+
+async function costNumbers(query, target) {
+  const { data } = await supabase.from(SPEND).select("credits,ai_usd").limit(3000);
+  let credits = 0;
+  let aiUsd = 0;
+  for (const r of data || []) { credits += Number(r.credits) || 0; aiUsd += Number(r.ai_usd) || 0; }
+  let rate = null;
+  let currency = "";
+  try {
+    const { rows } = await query("select unit_cost::text as unit_cost, currency from provider_costs where provider = 'influencers_club' and unit = 'credit' limit 1", [], target);
+    if (rows[0]?.unit_cost != null) { rate = Number(rows[0].unit_cost); currency = String(rows[0].currency || "").toUpperCase(); }
+  } catch (err) { console.error("[strategic-partners] reading the credit rate failed:", err.message); }
+  return { credits, aiUsd, rate, currency };
 }
 
 /** The numbers on top of the page: the funnel, the goals, the week, the spend. */
@@ -903,11 +1008,14 @@ export async function summary({ query = cloudSqlQuery, target = "prod", now = ne
   let partners = null;
   let partnersError = "";
   try { partners = await partnerNumbers(query, target); } catch (err) { partnersError = "The main app’s numbers could not be read just now."; console.error("[strategic-partners]", err.message); }
+  const reached = all.filter((b) => b.step > 0).length;
+  const cost = costPer(await costNumbers(query, target), { written: reached, activations: partners?.activations || 0 });
   return {
-    settings, limits: LIMITS, goals: GOALS,
+    settings, limits: LIMITS, goals: GOALS, cost,
+    by_platform: await platformCounts(),
     funnel: {
       found, with_email: withEmail, qualified, enrolled: counts.ever, rejected,
-      reached: all.filter((b) => b.step > 0).length,
+      reached,
       replied: all.filter((b) => b.status === "replied").length,
       interested: all.filter((b) => b.intent === "interested").length,
       signed_up: all.filter((b) => b.signed_up_at).length,

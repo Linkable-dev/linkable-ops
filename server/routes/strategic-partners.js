@@ -3,6 +3,8 @@ import {
   summary, listCandidates, saveSetting, enrolCandidates, rejectCandidate, runPipeline, readSettings, VIEWS,
 } from "../lib/strategic-partners.js";
 import { createPartnerInvite } from "../lib/pitchPartners.js";
+import { placementNumbers, listPlacements, addPlacementPage } from "../lib/partner-placements.js";
+import { listFeedback } from "../lib/partner-feedback.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,6 +19,7 @@ function fail(status, message) {
 export function strategicPartnersRoutes({
   read = summary, list = listCandidates, save = saveSetting, enrol = enrolCandidates, reject = rejectCandidate,
   run = runPipeline, settings = readSettings, invite = createPartnerInvite,
+  placed = placementNumbers, placements = listPlacements, addPage = addPlacementPage, feedback = listFeedback,
 } = {}) {
   const router = Router();
   const answer = (fn) => async (req, res) => {
@@ -27,7 +30,26 @@ export function strategicPartnersRoutes({
   };
 
   // GET /api/strategic-partners
-  router.get("/", answer(() => read()));
+  router.get("/", answer(async () => {
+    const out = await read();
+    // Partners whose link was on one of their pages at the last look.
+    out.placements = await placed().catch(() => null);
+    return out;
+  }));
+
+  const page = (req) => ({
+    limit: Math.min(Math.max(parseInt(req.query.limit) || 25, 1), 100),
+    offset: Math.max(parseInt(req.query.offset) || 0, 0),
+  });
+
+  // GET /api/strategic-partners/placements?limit=&offset= - pages where a link is.
+  router.get("/placements", answer((req) => placements(page(req))));
+
+  // POST /api/strategic-partners/placements { email, url } - a page to watch.
+  router.post("/placements", answer((req) => addPage({ email: req.body?.email, url: req.body?.url, admin: req.admin })));
+
+  // GET /api/strategic-partners/feedback?category=&limit=&offset=
+  router.get("/feedback", answer((req) => feedback({ category: String(req.query.category || ""), ...page(req) })));
 
   // GET /api/strategic-partners/candidates?view=qualified|enrolled|waiting|rejected&limit=&offset=
   router.get("/candidates", answer((req) => list({

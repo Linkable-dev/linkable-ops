@@ -1,0 +1,316 @@
+// Strategic partners found outside the social platforms: owners of creator
+// communities, people who sell creator courses and resources, newsletters and
+// podcasts for creators ("Pillar 1: Creator Partners", 16 Dec 2026, which
+// asks for communities and public-web research beside the social search).
+//
+//   research - once a working day, Claude searches the web for one kind of
+//              person in one country and names the ones it found, each with
+//              their own site. Behind its own team switch
+//              (partner_web_research), off until somebody turns it on.
+//   address  - we read their site ourselves and take an address that is
+//              published on it, never one a model gave us; Hunter then has
+//              to call it valid. No published, valid address: left out.
+// From there they are judged and written to like everybody else
+// (lib/strategic-partners.js).
+
+import { lookup as dnsLookup } from "node:dns/promises";
+import { supabase } from "./supabase.js";
+import { claudeMessage } from "./anthropic.js";
+import { hunterVerify } from "./founder-address.js";
+import { TABLE, COUNTRIES, QUALIFY_MODEL, kept, keep, patch, costOf, addAiSpend, readSettings } from "./strategic-partners.js";
+
+// We say who we are, as the main app does when it reads a brand's site.
+export const USER_AGENT = "Mozilla/5.0 (compatible; LinkableBot/1.0; +https://www.linkable.link/bot)";
+const PAGE_BYTES = 600_000;
+
+/** Why an address must not be fetched; "" when it may. Only public https
+ *  pages by name: nothing local, no bare IP, no odd port. Pure. */
+export function urlProblem(raw) {
+  let u;
+  try { u = new URL(String(raw || "")); } catch { return "not an address"; }
+  if (u.protocol !== "https:") return "not https";
+  if (u.port && u.port !== "443") return "an unusual port";
+  if (u.username || u.password) return "carries a login";
+  const host = u.hostname.toLowerCase();
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(host)) return "not a public site name";
+  if (/(^|\.)(localhost|local|internal|lan|home|corp)$/.test(host)) return "not a public site name";
+  return "";
+}
+
+/** An address on a private, local or link-local network. Pure. */
+export function privateAddress(ip) {
+  const a = String(ip || "").toLowerCase();
+  if (a.includes(":")) {
+    const mapped = a.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    if (mapped) return privateAddress(mapped[1]);
+    return a === "::" || a === "::1" || /^f[cd]/.test(a) || /^fe[89ab]/.test(a);
+  }
+  const n = a.split(".").map(Number);
+  if (n.length !== 4 || n.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) return true;
+  return n[0] === 0 || n[0] === 10 || n[0] === 127 || n[0] >= 224
+    || (n[0] === 100 && n[1] >= 64 && n[1] <= 127)
+    || (n[0] === 169 && n[1] === 254)
+    || (n[0] === 172 && n[1] >= 16 && n[1] <= 31)
+    || (n[0] === 192 && n[1] === 168);
+}
+
+/** Whether a public-looking name leads somewhere public. */
+async function leadsOutside(url, resolve) {
+  try {
+    const found = await resolve(new URL(url).hostname, { all: true });
+    return found.length > 0 && found.every((f) => !privateAddress(f.address));
+  } catch {
+    return false;
+  }
+}
+
+const HOPS = 3;
+
+/**
+ * A public page's text, or "" when it cannot be read. Never throws. Every
+ * address on the way, the first and each redirect, has to be a public https
+ * page by name that does not lead to a private network.
+ */
+export async function readPage(url, { fetchImpl = fetch, ms = 8000, resolve = dnsLookup } = {}) {
+  const signal = AbortSignal.timeout(ms);
+  let at = String(url || "");
+  try {
+    for (let hop = 0; hop <= HOPS; hop++) {
+      if (urlProblem(at) || !await leadsOutside(at, resolve)) return "";
+      const res = await fetchImpl(at, {
+        headers: { "User-Agent": USER_AGENT, Accept: "text/html,application/xhtml+xml" },
+        redirect: "manual", signal,
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const next = res.headers.get("location");
+        if (!next) return "";
+        at = new URL(next, at).toString();
+        continue;
+      }
+      if (!res.ok) return "";
+      if (!/html|text|json/i.test(res.headers.get("content-type") || "html")) return "";
+      const text = await res.text();
+      return text.slice(0, PAGE_BYTES);
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+const NOT_A_MAILBOX = /\.(png|jpe?g|gif|webp|svg|css|js)$/i;
+const NOT_THEIRS = /(^|\.)(sentry\.io|wixpress\.com|example\.(com|org)|domain\.com|email\.com|godaddy\.com|squarespace\.com|shopify\.com|mailchimp\.com)$/i;
+const NO_REPLY = /^(no-?reply|do-?not-?reply|noreply|mailer-daemon|postmaster|abuse|privacy|legal|dpo|billing|accounts?|jobs|careers|press)@/i;
+const SHARED = /^(info|hello|hi|hey|contact|team|support|admin|office|enquir(y|ies)|inquir(y|ies)|mail|help)@/i;
+
+/** The addresses published on a page, the most personal first. Pure. */
+export function emailsIn(html, site = "") {
+  const text = String(html || "").replace(/&#64;|&commat;/gi, "@").replace(/%40/g, "@");
+  const found = new Set();
+  for (const m of text.matchAll(/[a-z0-9][a-z0-9._%+-]{0,62}@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi)) {
+    const email = m[0].toLowerCase().replace(/^(mailto:)/, "");
+    const domain = email.split("@")[1];
+    if (NOT_A_MAILBOX.test(email) || NOT_THEIRS.test(domain) || NO_REPLY.test(email)) continue;
+    found.add(email);
+  }
+  const own = String(site || "").toLowerCase().replace(/^www\./, "");
+  const rank = (e) => (SHARED.test(e) ? 2 : 0) + (own && e.endsWith(`@${own}`) ? 0 : 1);
+  return [...found].sort((a, b) => rank(a) - rank(b)).slice(0, 5);
+}
+
+/** "skool.com/ugc-club": a page's address as the name we know it by. Pure. */
+export function pageKey(raw) {
+  try {
+    const u = new URL(String(raw || ""));
+    const path = u.pathname.replace(/\/+$/, "").toLowerCase();
+    return `${u.hostname.toLowerCase().replace(/^www\./, "")}${path}`.slice(0, 180);
+  } catch {
+    return "";
+  }
+}
+
+// ---------------------------------------------------------------- research --
+
+// What is looked for, in turn. `kind` is only a hint for the reader of the
+// list: the segment is decided later, with everybody else's.
+export const WEB_TOPICS = [
+  { kind: "community", text: "communities for content creators, UGC creators or influencers (on Skool, Circle, Discord, Facebook groups, or a paid membership) that help members land brand deals" },
+  { kind: "course", text: "online courses, templates, media kit or pitch template shops and other paid resources that teach creators how to pitch brands and get paid partnerships" },
+  { kind: "newsletter", text: "newsletters, blogs and podcasts written for content creators about the creator economy, brand deals and creator income" },
+  { kind: "coach", text: "coaches and mentors for UGC creators and influencers who have their own website and a coaching programme" },
+];
+const WEB_PEOPLE = 6;
+const WEB_SEARCHES = 4;
+
+export function nextWebSearch(state = {}) {
+  let best = null;
+  WEB_TOPICS.forEach((t, i) => {
+    for (const country of Object.keys(COUNTRIES)) {
+      const key = `${i}:${country}`;
+      const runs = Number(state[key]) || 0;
+      if (!best || runs < best.runs) best = { key, country, runs, ...t };
+    }
+  });
+  return best;
+}
+
+const WEB_RULES = `You research for Linkable, whose tool Pitch helps content creators find brands and send them pitches. We are looking for people who teach or lead OTHER content creators, to invite them to try Pitch.
+
+Search the web for the kind of person described in the request, based in the country given. For each one you are confident about, give:
+- name: the person's name, or the name of the community, course or publication when no person is named.
+- first_name: the person's first name when a person is plainly named; otherwise an empty string.
+- url: the page of the community, course, newsletter or programme itself.
+- website: the person's or the business's OWN website, where a contact address is likely to be published (a contact or about page). It can be the same as url. Not a social profile, not a marketplace, not a platform's own home page.
+- audience: the number of members, subscribers or students when the page states one; otherwise 0.
+- description: two or three plain sentences on who they teach and what, from what the pages say. No praise, no guesses.
+
+Leave out: brands, agencies that sell to brands, tools and software, large media companies, anyone who does not teach or lead creators, anyone outside the country, and anyone on the "already known" list. Never invent a person, a page or a number: if you did not see it in a search result, leave it out. Fewer real people is better than more doubtful ones.
+
+End your answer with a JSON array in a \`\`\`json block and nothing after it. An empty array when you found nobody.`;
+
+/** The people in the model's answer. Anything that is not a plain record
+ *  with a public page is dropped. Pure. */
+export function peopleIn(text) {
+  const body = String(text || "");
+  const fenced = [...body.matchAll(/```json\s*([\s\S]*?)```/g)].pop()?.[1];
+  const raw = fenced ?? body.slice(body.lastIndexOf("["), body.lastIndexOf("]") + 1);
+  let list;
+  try { list = JSON.parse(raw); } catch { return []; }
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const p of list) {
+    if (!p || typeof p !== "object") continue;
+    const url = String(p.url || "").trim();
+    const website = String(p.website || url).trim();
+    if (urlProblem(url) || urlProblem(website)) continue;
+    const name = String(p.name || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const description = String(p.description || "").replace(/\s+/g, " ").trim().slice(0, 900);
+    if (!name || description.length < 30) continue;
+    out.push({
+      name, url, website, description,
+      first_name: /^[\p{L}'-]{2,20}$/u.test(String(p.first_name || "").trim()) ? String(p.first_name).trim() : "",
+      audience: Number.isFinite(Number(p.audience)) && Number(p.audience) > 0 ? Math.round(Number(p.audience)) : null,
+    });
+  }
+  return out.slice(0, WEB_PEOPLE);
+}
+
+const day = (now = new Date()) => new Date(now).toISOString().slice(0, 10);
+
+/**
+ * One web search for one kind of person in one country, at most once a day
+ * and only while the team's switch is on. The people it names are kept as
+ * "found"; nobody is written to from here.
+ */
+export async function researchWeb({ ask = claudeMessage, now = new Date(), force = false } = {}) {
+  const settings = await readSettings();
+  if (!settings.partner_web_research) return { off: true };
+  const value = await kept("partner_web_state");
+  const state = value && typeof value === "object" ? value : {};
+  if (!force && state.day === day(now)) return { skipped: "already looked today" };
+  const pick = nextWebSearch(state.runs || {});
+
+  const { data: knownRows } = await supabase.from(TABLE).select("handle").eq("platform", "web").limit(2000);
+  const known = (knownRows || []).map((r) => r.handle);
+  // The day is taken before the search: a run that is cut short must not be
+  // paid for again an hour later.
+  await keep("partner_web_state", { ...state, day: day(now), runs: { ...(state.runs || {}), [pick.key]: pick.runs + 1 } });
+
+  const res = await ask({
+    model: QUALIFY_MODEL,
+    system: WEB_RULES,
+    maxTokens: 6000,
+    temperature: null, // not accepted by this model
+    outputConfig: { effort: "low" },
+    tools: [{ type: "web_search_20260318", name: "web_search", max_uses: WEB_SEARCHES }],
+    messages: [{
+      role: "user",
+      content: `Find up to ${WEB_PEOPLE}: ${pick.text}.\nCountry: ${COUNTRIES[pick.country]}.\n\nAlready known, leave these out:\n${known.slice(0, 300).join("\n") || "(nobody yet)"}`,
+    }],
+    signal: AbortSignal.timeout(50_000),
+  });
+  const cost = costOf(res.usage) + (Number(res.usage?.server_tool_use?.web_search_requests) || 0) * 0.01;
+  await addAiSpend(cost, now);
+  // A turn the service paused part-way has no list yet; it is not resumed
+  // (the function has a minute) and tomorrow's search starts afresh.
+  if (res.stop_reason !== "end_turn") return { topic: pick.kind, country: pick.country, found: 0, stopped: res.stop_reason, cost };
+
+  const text = (res.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  const seen = new Set(known);
+  const rows = [];
+  for (const p of peopleIn(text)) {
+    const handle = pageKey(p.url);
+    if (!handle || seen.has(handle)) continue;
+    seen.add(handle);
+    rows.push({
+      handle, platform: "web", country: pick.country, search: `web: ${pick.kind}`, source_url: p.url,
+      full_name: p.name, first_name: p.first_name || null, followers: p.audience, biography: p.description,
+      category: pick.kind, links: [p.website], status: "found",
+      // On every row: a key missing from one row of a list is sent as null.
+      ai_cost_usd: rows.length ? 0 : Math.round(cost * 10000) / 10000,
+    });
+  }
+  if (rows.length) {
+    const { error } = await supabase.from(TABLE).upsert(rows, { onConflict: "platform,handle", ignoreDuplicates: true });
+    if (error) throw new Error(error.message);
+  }
+  return { topic: pick.kind, country: pick.country, found: rows.length, cost };
+}
+
+// ---------------------------------------------------------------- address --
+
+const CONTACT_PATHS = ["", "/contact", "/about"];
+const ADDRESS_PER_RUN = 4;
+const VERIFY_MS = 20_000;
+
+/** The checker's verdict, or "timeout" when it takes too long to wait for. */
+async function inTime(verify, email) {
+  let timer;
+  const late = new Promise((r) => { timer = setTimeout(() => r("timeout"), VERIFY_MS); });
+  try { return await Promise.race([verify(email), late]); } finally { clearTimeout(timer); }
+}
+
+/** The address published on a person's own site, read by us. */
+export async function publishedEmail(website, { read = (u) => readPage(u, { ms: 5000 }) } = {}) {
+  let base;
+  try { base = new URL(website); } catch { return ""; }
+  const site = base.hostname.toLowerCase().replace(/^www\./, "");
+  const pages = [website, ...CONTACT_PATHS.slice(1).map((p) => `${base.origin}${p}`)];
+  for (const page of [...new Set(pages)]) {
+    const emails = emailsIn(await read(page), site);
+    if (emails.length) return emails[0];
+  }
+  return "";
+}
+
+/** An address for the people research found: published on their site and
+ *  called valid by Hunter, or they are left out. */
+export async function addressWebCandidates({ read, verify = hunterVerify, limit = ADDRESS_PER_RUN, until = Infinity } = {}) {
+  // Least recently touched first, so one that had to wait goes to the back.
+  const { data, error } = await supabase.from(TABLE).select("id,handle,links,source_url").eq("platform", "web").eq("status", "found")
+    .order("updated_at", { ascending: true }).limit(limit);
+  if (error) throw new Error(error.message);
+  const out = { looked: 0, kept: 0 };
+  for (const row of data || []) {
+    if (Date.now() > until) break;
+    const email = await publishedEmail(row.links?.[0] || row.source_url, read ? { read } : {});
+    out.looked += 1;
+    const at = new Date().toISOString();
+    if (!email) {
+      await patch(row.id, { status: "no_email", skip_reason: "No address is published on their site.", enriched_at: at });
+      continue;
+    }
+    const verdict = await inTime(verify, email);
+    // The checker is out of credits or refusing us: try this person again later.
+    if (verdict === "stop") { out.stopped = "the address checker"; out.looked -= 1; break; }
+    // Too slow to wait for inside this run: they stay, and go to the back.
+    if (verdict === "timeout") { await patch(row.id, { email }); out.looked -= 1; out.waiting = (out.waiting || 0) + 1; continue; }
+    const valid = verdict === "valid";
+    if (valid) out.kept += 1;
+    await patch(row.id, {
+      status: valid ? "enriched" : "no_email", email, email_status: verdict,
+      skip_reason: valid ? null : "The address could not be confirmed.", enriched_at: at,
+    });
+  }
+  return out;
+}

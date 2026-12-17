@@ -189,6 +189,12 @@ export const api = {
   rejectStrategicPartnerCandidate: (id) =>
     request(`/strategic-partners/candidates/${id}/reject`, { method: "POST", body: "{}" }),
   runStrategicPartners: () => request("/strategic-partners/run", { method: "POST", body: "{}" }),
+  getPartnerPlacements: ({ limit = 10, offset = 0 } = {}) =>
+    request(`/strategic-partners/placements?${new URLSearchParams({ limit, offset })}`),
+  addPartnerPlacementPage: (email, url) =>
+    request("/strategic-partners/placements", { method: "POST", body: JSON.stringify({ email, url }) }),
+  getPartnerFeedback: ({ category = "", limit = 10, offset = 0 } = {}) =>
+    request(`/strategic-partners/feedback?${new URLSearchParams({ category, limit, offset })}`),
   makePartnerInvite: (email, first_name) =>
     request("/strategic-partners/invite", { method: "POST", body: JSON.stringify({ email, first_name }) }),
   // Switches: main-app features off or on, on the database in the header.

@@ -566,9 +566,18 @@ async function rampAheadWeeks() {
 export const RUN_HOURS = [9, 11, 13, 15];
 export const WINDOW_MINUTES = 105;
 
-export function runsLeft(now = new Date()) {
+// Strategic partners (the plan's 500 in eight weeks, 150 new in its fifth
+// week) go from the creator mailbox in rounds of their own, between the
+// others, with their own numbers: the creator ramp above tops out at 20 new
+// people a day for everyone, and the plan alone needs 30. How many partners
+// start in a day is decided where they are enrolled (strategic-partners.js,
+// 10 a day in week one up to 30); these are only the most this lane lets
+// through. The trouble check below counts their emails with the mailbox's.
+export const PARTNER_LANE = { hours: [10, 12, 14, 16], ceiling: 140, starts: 40, key: "direct_send_last_partner_round" };
+
+export function runsLeft(now = new Date(), hours = RUN_HOURS) {
   const hour = new Date(now).getUTCHours();
-  return Math.max(1, RUN_HOURS.filter((h) => h >= hour).length);
+  return Math.max(1, hours.filter((h) => h >= hour).length);
 }
 
 /**
@@ -578,23 +587,23 @@ export function runsLeft(now = new Date()) {
  * arrive finds the round taken and sends nothing. Null before the first
  * round of the day.
  */
-export function roundOf(now = new Date()) {
+export function roundOf(now = new Date(), hours = RUN_HOURS) {
   const d = new Date(now);
   const minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
-  const started = RUN_HOURS.filter((h) => minutes >= h * 60 + 10);
+  const started = hours.filter((h) => minutes >= h * 60 + 10);
   if (!started.length) return null;
   return `${d.toISOString().slice(0, 10)}T${String(started[started.length - 1]).padStart(2, "0")}`;
 }
 
 /** Take this round, or learn that it has been taken. True when it is ours. */
-export async function claimRound(now = new Date()) {
-  const round = roundOf(now);
+export async function claimRound(now = new Date(), { hours = RUN_HOURS, key = "direct_send_last_round" } = {}) {
+  const round = roundOf(now, hours);
   if (!round) return false;
-  const { data } = await supabase.from("prospector_settings").select("value").eq("key", "direct_send_last_round").maybeSingle();
+  const { data } = await supabase.from("prospector_settings").select("value").eq("key", key).maybeSingle();
   if (data?.value?.round === round) return false;
   const at = new Date(now).toISOString();
   const { error } = await supabase.from("prospector_settings")
-    .upsert([{ key: "direct_send_last_round", value: { round, at }, updated_at: at }], { onConflict: "key" });
+    .upsert([{ key, value: { round, at }, updated_at: at }], { onConflict: "key" });
   if (error) throw new Error(error.message);
   return true;
 }
@@ -644,7 +653,7 @@ export async function standing(now = new Date()) {
   const today = startOfDay(now).toISOString();
   const { data, error } = await supabase
     .from(TABLE)
-    .select("audience,status,stop_reason,first_sent_at,last_sent_at,updated_at")
+    .select("audience,sequence,status,stop_reason,first_sent_at,last_sent_at,updated_at")
     .or(`last_sent_at.gte.${since},updated_at.gte.${since}`)
     .limit(20000);
   if (error) throw new Error(error.message);
@@ -657,11 +666,14 @@ export async function standing(now = new Date()) {
       sent_today: 0, started_today: 0, people: 0, bounced: 0, complaints: 0,
     };
   }
+  // The partners' lane: its own count of today, in the creator mailbox.
+  const partner = { mailbox: MAILBOXES.creator, sent_today: 0, started_today: 0, allowed_new: PARTNER_LANE.starts };
   for (const row of data || []) {
     const a = out[row.audience];
     if (!a) continue;
-    if (row.last_sent_at >= today) a.sent_today += 1;
-    if (row.first_sent_at >= today) a.started_today += 1;
+    const today_s = row.sequence === PARTNER_SEQUENCE ? partner : a;
+    if (row.last_sent_at >= today) today_s.sent_today += 1;
+    if (row.first_sent_at >= today) today_s.started_today += 1;
     if (row.last_sent_at >= since) a.people += 1;
     if (row.status === "bounced" && row.updated_at >= since) a.bounced += 1;
     if (row.stop_reason === "complaint" && row.updated_at >= since) a.complaints += 1;
@@ -671,6 +683,8 @@ export async function standing(now = new Date()) {
     a.allowed_new = newPeopleAllowed(a.first_ever, now, aheadFor(ahead, audience));
     a.trouble = trouble(a);
   }
+  // Not enumerable: everything that walks the mailboxes sees the two it knew.
+  Object.defineProperty(out, "partner", { value: partner, enumerable: false });
   return out;
 }
 
@@ -704,6 +718,18 @@ export function choose(rows, state, now = new Date(), limit = 40) {
     held += mine.length - followUps.length - starts.length;
   }
   return { chosen: chosen.slice(0, limit), held: held + Math.max(0, chosen.length - limit) };
+}
+
+/** The partners' round: follow-ups first, then new people, a round's share
+ *  of the lane's day. Pure. */
+export function choosePartnerLane(rows, lane = {}, now = new Date(), limit = 40) {
+  const runs = runsLeft(now, PARTNER_LANE.hours);
+  const room = share(PARTNER_LANE.ceiling - (lane.sent_today || 0), runs);
+  const fresh = share((lane.allowed_new ?? PARTNER_LANE.starts) - (lane.started_today || 0), runs);
+  const followUps = rows.filter((r) => r.step > 0).slice(0, room);
+  const starts = rows.filter((r) => r.step === 0).slice(0, Math.max(0, Math.min(fresh, room - followUps.length)));
+  const chosen = [...followUps, ...starts];
+  return { chosen: chosen.slice(0, limit), held: rows.length - Math.min(chosen.length, limit) };
 }
 
 /**
@@ -764,7 +790,8 @@ export async function assignMatches(rows, { now = new Date(), dryRun = false, po
   return assigned;
 }
 
-export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null, hold = new Set(), wait = new Set() } = {}) {
+export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null, hold = new Set(), wait = new Set(), lane = "main" } = {}) {
+  const partners = lane === "partner";
   const out = { due: 0, sent: 0, stopped: 0, failed: 0, held: 0, dry_run: dryRun, log: [] };
   if (paused) return { ...out, paused: true };
   const day = new Date(now).getUTCDay();
@@ -777,10 +804,13 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
     return { ...out, paused: true, reason };
   }
 
-  const { data: rows, error } = await supabase
+  // Partners go in their own rounds (PARTNER_LANE); every other round leaves them.
+  let dueRows = supabase
     .from(TABLE)
     .select("*")
-    .eq("status", "active")
+    .eq("status", "active");
+  dueRows = partners ? dueRows.eq("sequence", PARTNER_SEQUENCE) : dueRows.neq("sequence", PARTNER_SEQUENCE);
+  const { data: rows, error } = await dueRows
     .lte("next_at", new Date(now).toISOString())
     .order("step", { ascending: false })
     .order("next_at", { ascending: true })
@@ -832,8 +862,8 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
     if (!dryRun) await update(row.id, { status: "skipped", stop_reason: why });
   }
 
-  const picked = choose(sendable, state, now, limit);
-  out.held = picked.held;
+  const picked = partners ? choosePartnerLane(sendable, state.partner, now, limit) : choose(sendable, state, now, limit);
+  out.held += picked.held;
 
   // Times per mailbox, so each one's emails are evenly apart whatever the
   // other is doing.
@@ -946,6 +976,7 @@ export async function onReply({ fromEmail, subject, text, messageId = null, optO
     answer_pending_since: willAnswer ? now : null,
     needs_person: !willAnswer && !optOut,
   });
+  if (optOut && !stopped) await tellAppOptOut(row, "opt_out_reply");
   if (willAnswer) {
     // Answered, left alone or passed to a person, by lib/outreach-answers.js,
     // which also tells the mailbox what it did.
@@ -963,14 +994,56 @@ export async function onReply({ fromEmail, subject, text, messageId = null, optO
   return { id: row.id, status: optOut ? "unsubscribed" : "replied", forwarded: !!forwarded.ok };
 }
 
+/** Pass a message on to a mailbox so a person can read and answer it there. */
+export async function passOn({ audience = "creator", fromEmail, subject, text, label = "Reply", send = deliver }) {
+  return send({
+    from: `Linkable replies <${replyTo()}>`,
+    to: [MAILBOXES[audience]],
+    reply_to: fromEmail,
+    subject: `${label}: ${subject || "(no subject)"}`,
+    text: `From ${fromEmail}\n\n${text || "(no text)"}\n\n--\nAnswer this email to write back to them.`,
+  });
+}
+
+// Where an opt-out came from, in the main app's words (email_opt_outs.source).
+// Only "unsubscribe_link", "reply" and "ops" mean every list for good: on each
+// start the app narrows any other source to its outreach list alone
+// (email_opt_out_migration.go). A spam report is the firmest no there is, so
+// it is recorded as a reply; the note says what it was.
+const APP_OPT_OUT_SOURCE = { opt_out_link: "unsubscribe_link", opt_out_reply: "reply", complaint: "reply" };
+
+/**
+ * A strategic partner who asks us to stop is invited to join the app, so the
+ * app must know too: their address goes on its own opt-out list
+ * (email_opt_outs, every list), and no email from the app reaches them if
+ * they ever sign up. Only for partners: nobody else in this outbox is being
+ * asked to open an account by us. Never fails the caller.
+ */
+export async function tellAppOptOut(row, why, { query } = {}) {
+  if (row?.sequence !== PARTNER_SEQUENCE || !row.to_email || !APP_OPT_OUT_SOURCE[why]) return false;
+  try {
+    const run = query || (await import("./cloudsql.js")).cloudSqlQuery;
+    await run(
+      `insert into email_opt_outs (email, source, note) values (lower($1), $2, $3)
+       on conflict (email) do update set lists = null, source = excluded.source`,
+      [String(row.to_email).trim(), APP_OPT_OUT_SOURCE[why],
+        `creator partner invitation (linkable-ops${why === "complaint" ? ", marked as spam" : ""})`], "prod");
+    return true;
+  } catch (err) {
+    console.error("telling the app about an opt-out failed:", err.message);
+    return false;
+  }
+}
+
 /** A bounce or a spam complaint for one of ours: no more to that address. */
 export async function onStop({ email, reason }) {
   if (!email) return null;
-  const { data } = await supabase.from(TABLE).select("id,thread").ilike("to_email", email).limit(1);
+  const { data } = await supabase.from(TABLE).select("id,thread,sequence,to_email").ilike("to_email", email).limit(1);
   const row = data?.[0];
   if (!row) return null;
   await callBack(row);
   await update(row.id, { status: STOP_FOR[reason] || "unsubscribed", stop_reason: reason });
+  if (reason === "complaint" || reason === "opt_out") await tellAppOptOut(row, reason === "complaint" ? "complaint" : "opt_out_reply");
   return { id: row.id };
 }
 
@@ -1095,11 +1168,12 @@ export async function results() {
 /** The link in the unsubscribe header. Always answers the same, found or not. */
 export async function unsubscribe(token) {
   if (!/^[a-f0-9]{32}$/.test(String(token || ""))) return { found: false };
-  const { data } = await supabase.from(TABLE).select("id,to_email,thread").eq("unsub_token", token).limit(1);
+  const { data } = await supabase.from(TABLE).select("id,to_email,thread,sequence").eq("unsub_token", token).limit(1);
   const row = data?.[0];
   if (!row) return { found: false };
   await callBack(row);
   await update(row.id, { status: "unsubscribed", stop_reason: "opt_out" });
+  await tellAppOptOut(row, "opt_out_link");
   const { data: team } = await supabase.from("teams").select("id").limit(1);
   if (team?.[0]?.id) {
     await supabase.from("ai_suppressions").upsert(
