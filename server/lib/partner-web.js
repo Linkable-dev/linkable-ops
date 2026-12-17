@@ -156,15 +156,16 @@ export function nextWebSearch(state = {}) {
 
 const WEB_RULES = `You research for Linkable, whose tool Pitch helps content creators find brands and send them pitches. We are looking for people who teach or lead OTHER content creators, to invite them to try Pitch.
 
-Search the web for the kind of person described in the request, based in the country given. For each one you are confident about, give:
+Search the web for the kind of person described in the request. We prefer people based in the country given, and most pages do not say where somebody is based: keep a person whose country you could not tell, and leave out only those the pages show are based somewhere else. Do not spend a search on checking a country. For each one you are confident teaches or leads creators, give:
 - name: the person's name, or the name of the community, course or publication when no person is named.
 - first_name: the person's first name when a person is plainly named; otherwise an empty string.
 - url: the page of the community, course, newsletter or programme itself.
 - website: the person's or the business's OWN website, where a contact address is likely to be published (a contact or about page). It can be the same as url. Not a social profile, not a marketplace, not a platform's own home page.
 - audience: the number of members, subscribers or students when the page states one; otherwise 0.
+- country: "UK" or "US" when the pages show where they are based; otherwise an empty string.
 - description: two or three plain sentences on who they teach and what, from what the pages say. No praise, no guesses.
 
-Leave out: brands, agencies that sell to brands, tools and software, large media companies, anyone who does not teach or lead creators, anyone outside the country, and anyone on the "already known" list. Never invent a person, a page or a number: if you did not see it in a search result, leave it out. Fewer real people is better than more doubtful ones.
+Leave out: brands, agencies that sell to brands, tools and software, large media companies, anyone who does not teach or lead creators, anyone the pages show is based in another country, and anyone on the "already known" list. Never invent a person, a page or a number: if you did not see it in a search result, leave it out. Fewer real people is better than more doubtful ones.
 
 End your answer with a JSON array in a \`\`\`json block and nothing after it. An empty array when you found nobody.`;
 
@@ -190,6 +191,7 @@ export function peopleIn(text) {
       name, url, website, description,
       first_name: /^[\p{L}'-]{2,20}$/u.test(String(p.first_name || "").trim()) ? String(p.first_name).trim() : "",
       audience: Number.isFinite(Number(p.audience)) && Number(p.audience) > 0 ? Math.round(Number(p.audience)) : null,
+      country: ["UK", "US"].includes(p.country) ? p.country : "",
     });
   }
   return out.slice(0, WEB_PEOPLE);
@@ -243,7 +245,7 @@ export async function researchWeb({ ask = claudeMessage, now = new Date(), force
     if (!handle || seen.has(handle)) continue;
     seen.add(handle);
     rows.push({
-      handle, platform: "web", country: pick.country, search: `web: ${pick.kind}`, source_url: p.url,
+      handle, platform: "web", country: p.country || pick.country, search: `web: ${pick.kind}`, source_url: p.url,
       full_name: p.name, first_name: p.first_name || null, followers: p.audience, biography: p.description,
       category: pick.kind, links: [p.website], status: "found",
       // On every row: a key missing from one row of a list is sent as null.

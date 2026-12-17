@@ -223,3 +223,10 @@ test("a person is opened where they were found", () => {
   assert.equal(platformLine([{ platform: "instagram", label: "Instagram", found: 12, written: 3 }, { platform: "web", label: "the web", found: 2, written: 0 }, { platform: "tiktok", label: "TikTok", found: 0, written: 0 }]),
     "Instagram 12 found, 3 written to · The web 2 found, 0 written to");
 });
+
+test("web research keeps the country the pages show, and none when they show none", async () => {
+  const { peopleIn } = await import("../lib/partner-web.js");
+  const one = (country) => ({ name: "Ada Teaches", url: "https://ada.example.com/course", country, description: "Teaches content creators how to pitch brands and price their work." });
+  const text = "```json\n" + JSON.stringify([one("US"), { ...one("France"), url: "https://b.example.com/x" }, { ...one(undefined), url: "https://c.example.com/x" }]) + "\n```";
+  assert.deepEqual(peopleIn(text).map((p) => p.country), ["US", "", ""]);
+});
