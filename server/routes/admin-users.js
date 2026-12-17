@@ -2,7 +2,8 @@ import express from "express";
 import { cloudSqlQuery, currentDbTarget, getCloudSqlPool } from "../lib/cloudsql.js";
 import { signedUrls } from "../lib/gcs.js";
 import { mainAppSchema } from "../lib/mainAppSchema.js";
-import { CARD_PLAN_SQL, subscriptionLateral } from "../lib/mainAppSql.js";
+import { CARD_PLAN_SQL, subscriptionLateral, trialLacksCardSql } from "../lib/mainAppSql.js";
+import { cardTrialSwitchOn } from "../lib/featureSwitches.js";
 import { payoutHoldState, holdCreatorPayouts, releaseCreatorPayouts } from "../lib/payoutHolds.js";
 import { signupSourceJoin, signupSourceFilter, SIGNUP_SOURCE_SORT } from "../lib/signupSource.js";
 import {
@@ -661,7 +662,10 @@ END`;
 
 // Active Linkable grant (activated, still running) and offered-but-not-started
 // grant — used by the merged Subscription filter's "granted"/"offered" options.
-const BRAND_TRIAL_ACTIVE_SQL   = `(b.trial_activation_date > '-infinity'::timestamptz AND b.trial_expiration_date > NOW())`;
+// A grant always has trial_plan_name: a trial without one is the brand's own
+// (a card or Shopify trial, or the card-less sign-up trial of before 10 Dec,
+// QA tracker 2 row 227), never a grant.
+const BRAND_TRIAL_ACTIVE_SQL   = `(COALESCE(b.trial_plan_name, '') <> '' AND b.trial_activation_date > '-infinity'::timestamptz AND b.trial_expiration_date > NOW())`;
 const BRAND_TRIAL_GRANTED_SQL  = `(COALESCE(b.trial_plan_name, '') <> '' AND COALESCE(b.trial_activation_date, '-infinity'::timestamptz) = '-infinity'::timestamptz)`;
 
 // Sorting the Subscription column has to honour the state the pill shows: a
@@ -739,6 +743,8 @@ async function listBrands(query) {
   // Card plans (provider 'stripe') where the target has card billing.
   const schema = { ...(await mainAppSchema()), appSubscriptions: hasAppSubs };
   const card = hasAppSubs && schema.cardBilling;
+  // What the app does now with a trial that has no card behind it (row 227).
+  const cardTrialOn = await cardTrialSwitchOn();
   for (const cond of filterConditions(parseColumnFilters(query), brandFilters(hasAppSubs, card), params)) {
     where += ` AND ${cond}`;
   }
@@ -791,6 +797,8 @@ async function listBrands(query) {
             b.trial_interval,
             b.trial_activation_date,
             b.trial_expiration_date,
+            ${trialLacksCardSql(schema)} AS trial_lacks_card,
+            ${cardTrialOn ? "true" : "false"} AS card_trial_on,
             b.startup_programme,
             COALESCE(b.hidden, false) AS hidden,
             sig.last_sign_in,

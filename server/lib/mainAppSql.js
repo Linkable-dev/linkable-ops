@@ -103,6 +103,19 @@ export function subscriptionLateral(schema, columns, alias = "asub") {
      ) ${alias} ON true`;
 }
 
+// A free trial running on the brand row with nothing behind it: no card plan
+// or Shopify subscription ever (no app_subscriptions row), no paid account_id,
+// no ops grant (trial_plan_name). That is the card-less sign-up trial of
+// before 10 Dec 2026. Mirrors the main app's postgres.TrialLacksCardSQL (QA
+// tracker 2 row 227): while card_trial is on the app reads such a brand as
+// Free and counts nothing down, so this page must not show it in a trial.
+// Needs users u and brands b.
+export const trialLacksCardSql = (schema) => `COALESCE(
+       b.trial_activation_date IS NOT NULL AND b.trial_expiration_date > NOW()
+       AND COALESCE(TRIM(b.trial_plan_name), '') = ''
+       AND LOWER(TRIM(COALESCE(u.account_id, ''))) IN ('', 'free_plan', 'shopify_free_plan')
+       ${schema.appSubscriptions ? "AND NOT EXISTS (SELECT 1 FROM app_subscriptions tlc WHERE tlc.user_id = u.id)" : ""}, false)`;
+
 // Money in its own currency for a sentence ("$199", "£99.50").
 export function formatMoney(amount, currency = "USD") {
   const n = Number(amount || 0);

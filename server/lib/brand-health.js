@@ -14,7 +14,8 @@
 
 import { cloudSqlQuery } from "./cloudsql.js";
 import { mainAppSchema } from "./mainAppSchema.js";
-import { subscriptionLateral } from "./mainAppSql.js";
+import { subscriptionLateral, trialLacksCardSql } from "./mainAppSql.js";
+import { cardTrialSwitchOn } from "./featureSwitches.js";
 
 export const HEALTH_WEIGHTS = {
   loggedIn: 20,   // are they still turning up
@@ -128,9 +129,13 @@ export async function loadBrandFacts() {
            asub.provider AS sub_provider, asub.stripe_status AS sub_stripe_status,`
     : `NULL::text AS sub_status, NULL::numeric AS price_amount, NULL::text AS price_currency,
            NULL::text AS sub_interval, false AS sub_test, NULL::text AS sub_provider, NULL::text AS sub_stripe_status,`;
+  // A trial with no card behind it is no trial while card_trial is on (QA
+  // tracker 2 row 227): such a brand is on Free, not in the trial ranking.
+  const cardTrialOn = await cardTrialSwitchOn();
   const { rows } = await cloudSqlQuery(`
     SELECT u.id AS user_id, u.email, b.store_name, u.created AS signed_up_at,
            u.account_id, b.trial_expiration_date, b.trial_plan_name,
+           (${trialLacksCardSql(schema)} AND ${cardTrialOn ? "true" : "false"}) AS trial_not_counted,
            ${subCols}
            sig.last_sign_in,
            COALESCE(camp.n, 0) AS active_campaigns,
@@ -187,12 +192,13 @@ export async function loadBrandFacts() {
 
 // Paying means the same thing here as on the Home tiles: a real plan (Shopify,
 // or a card plan billed by Stripe), not a test charge, not still inside a
-// trial. A card plan's trial is Stripe's (stripe_status trialing).
+// trial. A card plan's trial is Stripe's (stripe_status trialing). A trial
+// without a card the app does not count (trial_not_counted) is none.
 function planState(b) {
   const card = /^stripe_/.test(b.account_id || "");
   const inTrial = card
     ? b.sub_stripe_status === "trialing"
-    : b.trial_expiration_date && new Date(b.trial_expiration_date) > new Date();
+    : !b.trial_not_counted && b.trial_expiration_date && new Date(b.trial_expiration_date) > new Date();
   const hasPlan = card || /^shopify_[0-9]+/.test(b.account_id || "");
   const paying = hasPlan && !inTrial && !b.sub_test && (!b.sub_status || b.sub_status === "ACTIVE");
   return { inTrial: !!inTrial, hasPlan, paying, granted: !!(b.trial_plan_name || "").trim() };

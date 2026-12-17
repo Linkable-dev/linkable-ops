@@ -173,6 +173,10 @@ function SubscriptionPill({ data, theme }) {
   const p = data?.profile;
   const plan = planFromAccount(p?.account_id) || (s?.name ? String(s.name).replace(/^Linkable\s+/i, "").replace(/\s*\(.*\)$/, "") : null);
   const card = s?.provider === "stripe";
+  // A trial with no card, plan or grant behind it gives nothing while the
+  // trial needs a card (card_trial, QA tracker 2 row 227): the app says Free.
+  const lacksCard = !card && p?.trial_lacks_card === true;
+  if (lacksCard && p?.card_trial_on !== false) return <Pill bg={theme.surfaceAlt} fg={theme.textMid}>Free · trial without a card</Pill>;
   const inTrial = card
     ? s?.stripe_status === "trialing"
     : p?.trial_expiration_date && p.trial_expiration_date !== "-infinity" && new Date(p.trial_expiration_date) > new Date();
@@ -182,7 +186,7 @@ function SubscriptionPill({ data, theme }) {
   if (status === "FROZEN") return <Pill bg="#FEE2E2" fg="#991B1B">{plan || "Plan"} · {card ? cardStatusLabel(s.stripe_status).toLowerCase() || "card past due" : "payment failed"}</Pill>;
   if (card && inTrial) return <Pill bg="#FEF3C7" fg="#92400E">{plan ? `${plan} · ` : ""}card trial{s.trial_ends_at ? ` ends ${friendlyDate(s.trial_ends_at)}` : ""}</Pill>;
   if (status && status !== "ACTIVE") return <Pill bg={theme.surfaceAlt} fg={theme.textMid}>{plan || "Plan"} · {status.toLowerCase()}</Pill>;
-  if (inTrial) return <Pill bg="#FEF3C7" fg="#92400E">{plan ? `${plan} · ` : ""}trial ends {friendlyDate(p.trial_expiration_date)}</Pill>;
+  if (inTrial) return <Pill bg="#FEF3C7" fg="#92400E">{plan ? `${plan} · ` : ""}trial ends {friendlyDate(p.trial_expiration_date)}{lacksCard ? " · no card" : ""}</Pill>;
   if (plan === "Free") return <Pill bg={theme.surfaceAlt} fg={theme.textMid}>Free plan</Pill>;
   if (plan) return <Pill bg="#D1FAE5" fg="#065F46">{plan} · paying</Pill>;
   return <Pill bg={theme.surfaceAlt} fg={theme.textMuted}>No plan</Pill>;

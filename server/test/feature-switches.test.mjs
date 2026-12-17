@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { listFeatureSwitches, setFeatureSwitch } from "../lib/featureSwitches.js";
+import { listFeatureSwitches, setFeatureSwitch, featureSwitchOn, cardTrialSwitchOn } from "../lib/featureSwitches.js";
 
 // Switches: the team turns a main-app feature off or on. Only rows the app
 // wrote can be flipped, on the database that was asked for, with who did it.
@@ -37,4 +37,18 @@ test("nothing is written for a key that is not a switch, or a value that is not 
   assert.equal(calls, 0);
   await assert.rejects(setFeatureSwitch("never_made", true, admin, "dev", { query }), /no switch on this database/);
   assert.equal(calls, 1);
+});
+
+test("one switch is read as the app has it, else the app's default", async () => {
+  const on = async () => ({ rows: [{ enabled: true }] });
+  const off = async () => ({ rows: [{ enabled: false }] });
+  const none = async () => ({ rows: [] });
+  const noTable = async () => { throw Object.assign(new Error("no table"), { code: "42P01" }); };
+  const down = async () => { throw new Error("connection refused"); };
+  assert.equal(await featureSwitchOn("card_trial", true, "prod", { query: off }), false);
+  assert.equal(await featureSwitchOn("card_trial", false, "prod", { query: on }), true);
+  assert.equal(await featureSwitchOn("card_trial", true, "prod", { query: none }), true);
+  assert.equal(await featureSwitchOn("card_trial", true, "prod", { query: noTable }), true);
+  assert.equal(await featureSwitchOn("card_trial", true, "prod", { query: down }), true);
+  assert.equal(await cardTrialSwitchOn("prod", { query: none }), true);
 });

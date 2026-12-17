@@ -48,3 +48,21 @@ export async function setFeatureSwitch(key, enabled, admin, dbTarget, { query = 
   console.info("[ops] feature switched", { admin: admin?.email, key, enabled, dbTarget });
   return rows[0];
 }
+
+// Whether one switch is on, read only: `fallback` (the app's own default) when
+// this database's app has no such row yet, or the read fails. For pages that
+// must say what the app does now, like a trial without a card (card_trial).
+export async function featureSwitchOn(key, fallback, dbTarget, { query = cloudSqlQuery } = {}) {
+  try {
+    const { rows } = await query(`SELECT enabled FROM feature_switches WHERE key = $1`, [key], dbTarget);
+    return rows.length ? rows[0].enabled === true : fallback;
+  } catch (e) {
+    if (!noTable(e)) console.warn("[ops] feature switch read failed", { key, error: e?.message });
+    return fallback;
+  }
+}
+
+// The free trial needs a card (main app FeatureCardTrial, on by default). On,
+// a trial on the brand row with no card, plan or grant behind it gives the
+// brand nothing: the app reads it as Free (QA tracker 2 row 227).
+export const cardTrialSwitchOn = (dbTarget, opts) => featureSwitchOn("card_trial", true, dbTarget, opts);
