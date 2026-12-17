@@ -244,6 +244,15 @@ export function adminUsersRoutes() {
     }
   });
 
+  // Close a creator's open review flag once the team has looked (QA 233).
+  router.post("/:userId/review-flag/reviewed", async (req, res) => {
+    try {
+      res.json(await markCreatorReviewed(req.params.userId, req.admin, req.dbTarget || "prod"));
+    } catch (err) {
+      res.status(err.status || 500).json({ error: err.message });
+    }
+  });
+
   // Hold / release a creator's payouts (main app payments part 2). Through the
   // main app's RPCs when ops has its service key, else the same rows the RPCs
   // write (lib/payoutHolds.js). A production tool, like restore; refused with
@@ -380,6 +389,33 @@ async function approveCreatorGate(userId, admin, dbTarget) {
   }
   console.info("[ops] creator let in past the sign up checks", { admin: admin?.email, userId, dbTarget });
   return { user_id: rows[0].user_id, gate_held: false, gate_approved_at: rows[0].approved_at, gate_approved_by: rows[0].approved_by };
+}
+
+async function markCreatorReviewed(userId, admin, dbTarget) {
+  if (!/^[0-9a-f-]{36}$/i.test(userId)) {
+    const e = new Error("Invalid user_id"); e.status = 400; throw e;
+  }
+  const schema = await mainAppSchema(dbTarget);
+  if (!schema.reviewFlags) {
+    const e = new Error("This database has no review flags yet. They arrive with the next promotion of the main app.");
+    e.status = 409;
+    throw e;
+  }
+  const { rows } = await cloudSqlQuery(
+    `UPDATE creator_review_flags
+        SET reviewed_at = NOW(), reviewed_by = $2
+      WHERE user_id = $1::uuid AND reviewed_at IS NULL
+  RETURNING id`,
+    [userId, admin?.email || "linkable-ops"],
+    dbTarget,
+  );
+  if (!rows.length) {
+    const e = new Error("This creator has no open review flag, so there is nothing to mark reviewed.");
+    e.status = 409;
+    throw e;
+  }
+  console.info("[ops] creator review flag closed", { admin: admin?.email, userId, dbTarget, flags: rows.length });
+  return { user_id: userId, review_flagged_at: null, review_flag_detail: "" };
 }
 
 // DEV-ONLY hard delete of a brand + everything hanging off it, in one
@@ -1033,6 +1069,20 @@ async function listCreators(query) {
             ph.held_at AS payout_held_at,`
     : `false AS payout_holds_available, false AS payouts_held, '' AS payout_hold_reason,
             NULL AS payout_held_by, NULL::timestamptz AS payout_held_at,`;
+  // An open "look at this creator" flag from the main app (repeated deadline
+  // pauses, QA 233), where the target has creator_review_flags.
+  const flagCols = schema.reviewFlags
+    ? `rf.flagged_at AS review_flagged_at,
+            COALESCE(rf.detail, '') AS review_flag_detail,`
+    : `NULL::timestamptz AS review_flagged_at, '' AS review_flag_detail,`;
+  const flagJoin = schema.reviewFlags
+    ? `LEFT JOIN LATERAL (
+         SELECT f.flagged_at, f.detail FROM creator_review_flags f
+          WHERE f.user_id = u.id AND f.reviewed_at IS NULL
+          ORDER BY f.flagged_at DESC
+          LIMIT 1
+       ) rf ON true`
+    : "";
   const holdJoin = payoutHolds
     ? `LEFT JOIN LATERAL (
          SELECT h.id, h.reason, h.held_by, h.held_at FROM payout_holds h
@@ -1078,6 +1128,7 @@ async function listCreators(query) {
             to_jsonb(cg) ->> 'approved_at' AS gate_approved_at,
             COALESCE(to_jsonb(cg) ->> 'approved_by', '') AS gate_approved_by,
             ${holdCols}
+            ${flagCols}
             sig.last_sign_in,
             src.source,
             src.source_detail,
@@ -1113,6 +1164,7 @@ async function listCreators(query) {
             AND o.deleted = ${ENTITY_ACTIVE}
        ) rev ON true
        ${holdJoin}
+       ${flagJoin}
        LEFT JOIN creator_gate cg ON cg.user_id = u.id
        ${signupSourceJoin(schema)}
        WHERE ${where}
