@@ -165,7 +165,7 @@ const WEB_SEARCHES = 4;
 // through the working day: a look every half hour while fewer than
 // WEB_WAITING_ENOUGH people wait to be read, each a different kind of person
 // or country. A look costs about 30 cents.
-export const WEB_RUNS_A_DAY = 16;
+export const WEB_RUNS_A_DAY = 28;
 const WEB_WAITING_ENOUGH = 40;
 
 // Pages on somebody else's platform: no contact address of the person's own
