@@ -343,6 +343,45 @@ function sinceDays(raw) {
   const n = parseInt(raw, 10);
   return Number.isFinite(n) && n > 0 && n <= 3650 ? n : null;
 }
+// The admin's time zone as the browser names it (Europe/Rome), or UTC. It
+// is only ever a bound parameter.
+const timeZone = (raw) => (/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(String(raw || "")) ? String(raw) : "UTC");
+
+// Pitch day by day ($1 time zone, $2 days a page, $3 days back from today).
+// Every pitch counts once per thing that happened to it, on the day it
+// happened; a day when nothing happened is still a line.
+const DAILY_SQL = `
+  WITH b AS (
+    SELECT (now() AT TIME ZONE $1)::date AS today,
+           (SELECT (min(sent_at) AT TIME ZONE $1)::date FROM pitches WHERE deleted = '-infinity' AND sent_at IS NOT NULL) AS first
+  ), days AS (
+    SELECT d::date AS day
+      FROM b, generate_series((b.today - $3::int)::timestamp,
+                              GREATEST(b.first, b.today - $3::int - $2::int + 1)::timestamp, '-1 day') d
+     WHERE b.first IS NOT NULL
+  ), counts AS (
+    SELECT (x.at AT TIME ZONE $1)::date AS day,
+           count(*) FILTER (WHERE x.kind = 'sent')::int AS sent,
+           count(DISTINCT p.creator_user_id) FILTER (WHERE x.kind = 'sent')::int AS creators,
+           count(DISTINCT p.pitch_brand_id) FILTER (WHERE x.kind = 'sent')::int AS brands,
+           count(*) FILTER (WHERE x.kind = 'viewed')::int AS viewed,
+           count(*) FILTER (WHERE x.kind = 'replied')::int AS replied,
+           count(*) FILTER (WHERE x.kind = 'accepted')::int AS accepted,
+           count(*) FILTER (WHERE x.kind = 'trial')::int AS trials,
+           count(*) FILTER (WHERE x.kind = 'paid')::int AS paying
+      FROM pitches p
+     CROSS JOIN LATERAL (VALUES ('sent', p.sent_at), ('viewed', p.first_viewed_at), ('replied', p.replied_at),
+                                ('accepted', p.accepted_at), ('trial', p.trial_started_at), ('paid', p.brand_paid_at)) x(kind, at)
+     WHERE p.deleted = '-infinity' AND p.sent_at IS NOT NULL AND x.at IS NOT NULL
+     GROUP BY 1
+  )
+  SELECT to_char(days.day, 'YYYY-MM-DD') AS day,
+         COALESCE(c.sent, 0) AS sent, COALESCE(c.creators, 0) AS creators, COALESCE(c.brands, 0) AS brands,
+         COALESCE(c.viewed, 0) AS viewed, COALESCE(c.replied, 0) AS replied, COALESCE(c.accepted, 0) AS accepted,
+         COALESCE(c.trials, 0) AS trials, COALESCE(c.paying, 0) AS paying
+    FROM days LEFT JOIN counts c ON c.day = days.day
+   ORDER BY days.day DESC`;
+
 const pageOf = (q, def = 25) => ({
   limit: Math.min(Math.max(parseInt(q.limit) || def, 1), 100),
   offset: Math.max(parseInt(q.offset) || 0, 0),
@@ -548,6 +587,35 @@ export function pitchRoutes({ query = cloudSqlQuery, sign = signedUrls, reviews 
       });
     } catch (e) {
       if (notPromoted(e)) return res.json({ available: false });
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // GET /api/pitch/daily?limit=30&offset=0&tz=Europe/Rome — one line a day,
+  // newest first, from today back to the first pitch sent. Each number is
+  // what happened that day (sent, first opened, replied…), in the admin's
+  // own time zone, so a day here is the day they lived.
+  router.get("/daily", async (req, res) => {
+    const { limit, offset } = pageOf(req.query, 30);
+    const run = async (tz) => {
+      const [{ rows }, span] = await Promise.all([
+        query(DAILY_SQL, [tz, limit, offset]),
+        query(
+          `SELECT GREATEST((now() AT TIME ZONE $1)::date - (min(sent_at) AT TIME ZONE $1)::date + 1, 0)::int AS n
+             FROM pitches WHERE deleted = '-infinity' AND sent_at IS NOT NULL`,
+          [tz],
+        ),
+      ]);
+      return { available: true, tz, items: rows, total: span.rows[0]?.n ?? 0 };
+    };
+    try {
+      res.json(await run(timeZone(req.query.tz)));
+    } catch (e) {
+      if (notPromoted(e)) return res.json({ available: false, items: [], total: 0 });
+      // A zone name Postgres does not know: count the days in UTC instead.
+      if (e?.code === "22023") {
+        try { return res.json(await run("UTC")); } catch (again) { return res.status(500).json({ error: again.message }); }
+      }
       res.status(500).json({ error: e.message });
     }
   });
