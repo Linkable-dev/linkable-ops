@@ -6,6 +6,7 @@ import { Btn } from "../../components/ui/Button";
 import { Skeleton, SkeletonTableRows } from "../../components/ui/Skeleton";
 import { HelpList, HelpTip } from "../../components/gtm/QueueParts";
 import { Banner } from "../../components/pitch/PitchParts";
+import { ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 
 // Pitch day by day: one line a day, newest first, with what happened that
 // day. The Pitches tab counts a period by when each pitch was sent; this tab
@@ -35,6 +36,7 @@ const HELP = [
   ["Viewed proposal", "Proposals a brand opened for the first time that day, whenever the pitch was sent."],
   ["Replied, Accepted, Trials, Paying", "Brands that replied, accepted, started a trial or paid on that day, whenever the pitch was sent."],
   ["Why it differs from Pitches", "The Pitches tab counts a period by when the pitch was sent. Here a reply today to a pitch from last week counts today."],
+  ["Chart", "The days on this page, oldest on the left: bars are pitches sent, lines are proposals first opened and replies. Newer and Older move the chart with the table."],
   ["Days", `A day runs midnight to midnight in your own time (${TZ}).`],
 ];
 
@@ -50,6 +52,41 @@ const isoToday = () => {
   const n = new Date();
   return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
 };
+
+// The days on the page as a chart, oldest on the left: pitches sent as bars,
+// proposals opened and replies as lines over them, all on one scale.
+function DailyChart({ rows, loading }) {
+  const { theme: t } = useTheme();
+  const data = [...rows].reverse();
+  const tick = (iso) => {
+    const [y, m, d] = String(iso).split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  };
+  const viewed = t.mode === "dark" ? "#60A5FA" : "#2563EB";
+  return (
+    <Card style={{ marginBottom: 14 }}>
+      {loading ? <Skeleton width="100%" height={240} /> : (
+        <ResponsiveContainer width="100%" height={240}>
+          <ComposedChart data={data}>
+            <CartesianGrid strokeDasharray="3 3" stroke={t.border} vertical={false} />
+            <XAxis dataKey="day" tick={{ fontSize: 10, fill: t.textMuted }} tickLine={false} tickFormatter={tick} minTickGap={16} />
+            <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: t.textMuted }} axisLine={false} tickLine={false} width={32} />
+            <Tooltip
+              cursor={{ fill: t.surfaceAlt }}
+              contentStyle={{ background: t.surface, border: `1px solid ${t.border}`, borderRadius: 8, fontSize: 12, color: t.text }}
+              labelStyle={{ color: t.text, fontWeight: 600 }} itemStyle={{ color: t.textMid }}
+              labelFormatter={(iso) => dayLabel(iso, "").main}
+            />
+            <Legend wrapperStyle={{ fontSize: 11 }} />
+            <Bar dataKey="sent" name="Sent" fill={t.mode === "dark" ? "#4B5563" : "#C9CFDA"} radius={[3, 3, 0, 0]} maxBarSize={28} />
+            <Line dataKey="viewed" name="Viewed proposal" stroke={viewed} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
+            <Line dataKey="replied" name="Replied" stroke={t.success} strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
+          </ComposedChart>
+        </ResponsiveContainer>
+      )}
+    </Card>
+  );
+}
 
 export default function PitchDailyPage() {
   const { theme: t } = useTheme();
@@ -96,6 +133,8 @@ export default function PitchDailyPage() {
       </div>
 
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
+
+      {(loading || rows.length > 0) && <DailyChart rows={rows} loading={loading} />}
 
       <Card style={{ padding: 0, marginBottom: 0, overflow: "hidden" }}>
         <div style={{ overflowX: "auto" }}>
