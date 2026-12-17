@@ -28,7 +28,8 @@ import { refreshInstagramToken } from "../lib/instagram-graph.js";
 import { classifyMissing } from "../lib/lead-classifier.js";
 import { refreshBalance } from "../lib/gtm-balance.js";
 import { readSettings as readTeamSettings } from "../lib/instagram-dm-queue.js";
-import { sendDue as sendDirectOutreach, trackOutcomes, claimRound, PARTNER_LANE } from "../lib/direct-outreach.js";
+import { sendDue as sendDirectOutreach, trackOutcomes, claimRound, PARTNER_LANE, ACQUISITION_LANE } from "../lib/direct-outreach.js";
+import { runPipeline as runCreatorAcquisition } from "../lib/creator-acquisition.js";
 import { findFounders, moveToFounders, founderHolds } from "../lib/founder-address.js";
 import { collectNames, submitNames } from "../lib/founder-names.js";
 import { answerPending } from "../lib/outreach-answers.js";
@@ -222,6 +223,38 @@ export function cronRoutes() {
       res.json(await runStrategicPartners());
     } catch (err) {
       console.error("/cron/strategic-partners error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Automated creator outreach, pillar 2 (lib/creator-acquisition.js): find,
+  // read and judge the next creators, and hand over the qualified ones when
+  // that is on. Does nothing while `acquisition_pipeline` is off.
+  router.get("/creator-acquisition", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      res.json(await runCreatorAcquisition());
+    } catch (err) {
+      console.error("/cron/creator-acquisition error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Its own rounds of the sender (ACQUISITION_LANE in lib/direct-outreach.js).
+  // ?dry=1 lists and sends nothing.
+  router.get("/creator-acquisition-outreach", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      const settings = await readTeamSettings();
+      const dryRun = req.query.dry === "1" || req.query.dry === "true";
+      const paused = settings.direct_send_paused === true;
+      const mine = dryRun || paused || req.query.force === "1" || await claimRound(new Date(), ACQUISITION_LANE);
+      const result = mine
+        ? await sendDirectOutreach({ dryRun, paused, lane: "acquisition", limit: 40 })
+        : { due: 0, sent: 0, already_ran: true };
+      res.json(result);
+    } catch (err) {
+      console.error("/cron/creator-acquisition-outreach error:", err);
       res.status(500).json({ error: err.message });
     }
   });

@@ -339,6 +339,8 @@ export default function Sidebar() {
             {navItem("/gtm/outreach", "Outreach", path.startsWith("/gtm/outreach"), outreachIcon)}
             {/* Creator educators invited to three months of Pitch Pro. */}
             {navItem("/gtm/partners", "Strategic partners", path.startsWith("/gtm/partners"), creatorsIcon)}
+            {/* UGC creators and micro-influencers written to about Pitch (pillar 2). */}
+            {navItem("/gtm/creator-outreach", "Creator outreach", path.startsWith("/gtm/creator-outreach"), creatorsIcon)}
             {navItem("/blog", "Blog", path.startsWith("/blog"), blogIcon)}
           </div>
         )}

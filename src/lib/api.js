@@ -189,6 +189,17 @@ export const api = {
   rejectStrategicPartnerCandidate: (id) =>
     request(`/strategic-partners/candidates/${id}/reject`, { method: "POST", body: "{}" }),
   runStrategicPartners: () => request("/strategic-partners/run", { method: "POST", body: "{}" }),
+  // Creator outreach (pillar 2): creators found, scored and written to about Pitch.
+  getCreatorAcquisition: () => request("/creator-acquisition"),
+  getCreatorAcquisitionCandidates: ({ view = "qualified", limit = 10, offset = 0 } = {}) =>
+    request(`/creator-acquisition/candidates?${new URLSearchParams({ view, limit, offset })}`),
+  saveCreatorAcquisitionSetting: (key, value) =>
+    request("/creator-acquisition/settings", { method: "POST", body: JSON.stringify({ key, value }) }),
+  sendCreatorAcquisitionCandidates: (ids) =>
+    request("/creator-acquisition/candidates/send", { method: "POST", body: JSON.stringify({ ids }) }),
+  rejectCreatorAcquisitionCandidate: (id) =>
+    request(`/creator-acquisition/candidates/${id}/reject`, { method: "POST", body: "{}" }),
+  runCreatorAcquisition: () => request("/creator-acquisition/run", { method: "POST", body: "{}" }),
   getPartnerPlacements: ({ limit = 10, offset = 0 } = {}) =>
     request(`/strategic-partners/placements?${new URLSearchParams({ limit, offset })}`),
   addPartnerPlacementPage: (email, url) =>

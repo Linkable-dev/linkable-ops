@@ -121,6 +121,51 @@ const PARTNER_STEPS = [
     ],
   },
 ];
+// Automated creator outreach ("Automated Creator Outreach: Campaign Brief",
+// Federico, 15 Dec 2026; pillar 2 of the creator acquisition plan): UGC
+// creators and micro-influencers in the UK and the US, three emails over
+// eight days (days 1, 4 and 8) in the brief's own words, from the team. No
+// gift, no price, no pitch limit. Email 2 names three brands in their
+// category and country (lib/creator-acquisition.js). The brief gives no
+// subjects: the three below are ours.
+export const ACQUISITION_SEQUENCE = "creator_acquisition";
+const ACQUISITION_STEPS = [
+  {
+    afterDays: 0,
+    subject: "Paid partnerships with {{categoryBrands}} brands",
+    body: [
+      "{{greeting}}",
+      "We came across your content and thought Linkable could be particularly relevant to you.",
+      "We've built a platform that helps creators discover relevant {{categoryBrands}} brands, reach their decision-makers directly and send personalised pitches to secure more paid partnerships.",
+      "It's free to get started!",
+      "Would you be interested in giving it a try?\n{{link}}",
+      PARTNER_SIGN_OFF,
+    ],
+  },
+  {
+    afterDays: 3,
+    subject: "3 {{categoryBrands}} brands you could pitch",
+    body: [
+      "{{greeting}}",
+      "Given your focus on {{categoryFocus}}, we thought these brands could be particularly relevant to you:",
+      "{{brands2}}",
+      "With Linkable, you can reach their decision-makers and send personalised pitches directly, without spending hours researching contact details.",
+      "You can start pitching brands for free.\n{{link}}",
+      PARTNER_SIGN_OFF,
+    ],
+  },
+  {
+    afterDays: 4,
+    subject: "Less time pitching, more time creating",
+    body: [
+      "{{greeting}}",
+      "Finding relevant brands, researching contacts, writing pitches and following up can take hours every week.",
+      "Linkable brings all of this into one platform, helping you spend more time creating content and less time searching for your next paid collaboration.",
+      "You can give it a try here:\n{{link}}",
+      PARTNER_SIGN_OFF,
+    ],
+  },
+];
 const LAST_BRAND_STEP = {
   afterDays: 7,
   body: ["{{greeting}}", "Last one from me, I won't keep going.", "{{closingOffer}}", "Otherwise no hard feelings, good luck with it.", SIGN_OFF],
@@ -224,6 +269,7 @@ export const SEQUENCES = {
     ],
   },
   [PARTNER_SEQUENCE]: { audience: "creator", steps: PARTNER_STEPS },
+  [ACQUISITION_SEQUENCE]: { audience: "creator", steps: ACQUISITION_STEPS },
 };
 
 // Italian and Spanish, for brands and creators in Italy and Spain. The worker
@@ -574,6 +620,16 @@ export const WINDOW_MINUTES = 105;
 // 10 a day in week one up to 30); these are only the most this lane lets
 // through. The trouble check below counts their emails with the mailbox's.
 export const PARTNER_LANE = { hours: [10, 12, 14, 16], ceiling: 140, starts: 40, key: "direct_send_last_partner_round" };
+// Automated creator outreach (pillar 2) has rounds of its own too, at twenty
+// to the hour: three emails a person, 25 new people a day at most by its own
+// setting (creator-acquisition.js), so about 75 emails a day at full pace.
+export const ACQUISITION_LANE = { hours: [9, 11, 13, 15], ceiling: 100, starts: 30, key: "direct_send_last_acquisition_round" };
+// A lane is one wording that goes in its own rounds of the creator mailbox.
+export const LANES = {
+  partner: { sequence: PARTNER_SEQUENCE, ...PARTNER_LANE },
+  acquisition: { sequence: ACQUISITION_SEQUENCE, ...ACQUISITION_LANE },
+};
+const LANE_SEQUENCES = Object.values(LANES).map((l) => l.sequence);
 
 export function runsLeft(now = new Date(), hours = RUN_HOURS) {
   const hour = new Date(now).getUTCHours();
@@ -668,10 +724,11 @@ export async function standing(now = new Date()) {
   }
   // The partners' lane: its own count of today, in the creator mailbox.
   const partner = { mailbox: MAILBOXES.creator, sent_today: 0, started_today: 0, allowed_new: PARTNER_LANE.starts };
+  const acquisition = { mailbox: MAILBOXES.creator, sent_today: 0, started_today: 0, allowed_new: ACQUISITION_LANE.starts };
   for (const row of data || []) {
     const a = out[row.audience];
     if (!a) continue;
-    const today_s = row.sequence === PARTNER_SEQUENCE ? partner : a;
+    const today_s = row.sequence === PARTNER_SEQUENCE ? partner : row.sequence === ACQUISITION_SEQUENCE ? acquisition : a;
     if (row.last_sent_at >= today) today_s.sent_today += 1;
     if (row.first_sent_at >= today) today_s.started_today += 1;
     if (row.last_sent_at >= since) a.people += 1;
@@ -685,6 +742,7 @@ export async function standing(now = new Date()) {
   }
   // Not enumerable: everything that walks the mailboxes sees the two it knew.
   Object.defineProperty(out, "partner", { value: partner, enumerable: false });
+  Object.defineProperty(out, "acquisition", { value: acquisition, enumerable: false });
   return out;
 }
 
@@ -722,10 +780,10 @@ export function choose(rows, state, now = new Date(), limit = 40) {
 
 /** The partners' round: follow-ups first, then new people, a round's share
  *  of the lane's day. Pure. */
-export function choosePartnerLane(rows, lane = {}, now = new Date(), limit = 40) {
-  const runs = runsLeft(now, PARTNER_LANE.hours);
-  const room = share(PARTNER_LANE.ceiling - (lane.sent_today || 0), runs);
-  const fresh = share((lane.allowed_new ?? PARTNER_LANE.starts) - (lane.started_today || 0), runs);
+export function choosePartnerLane(rows, lane = {}, now = new Date(), limit = 40, conf = PARTNER_LANE) {
+  const runs = runsLeft(now, conf.hours);
+  const room = share(conf.ceiling - (lane.sent_today || 0), runs);
+  const fresh = share((lane.allowed_new ?? conf.starts) - (lane.started_today || 0), runs);
   const followUps = rows.filter((r) => r.step > 0).slice(0, room);
   const starts = rows.filter((r) => r.step === 0).slice(0, Math.max(0, Math.min(fresh, room - followUps.length)));
   const chosen = [...followUps, ...starts];
@@ -791,7 +849,7 @@ export async function assignMatches(rows, { now = new Date(), dryRun = false, po
 }
 
 export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null, hold = new Set(), wait = new Set(), lane = "main" } = {}) {
-  const partners = lane === "partner";
+  const own = LANES[lane] || null;
   const out = { due: 0, sent: 0, stopped: 0, failed: 0, held: 0, dry_run: dryRun, log: [] };
   if (paused) return { ...out, paused: true };
   const day = new Date(now).getUTCDay();
@@ -809,7 +867,7 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
     .from(TABLE)
     .select("*")
     .eq("status", "active");
-  dueRows = partners ? dueRows.eq("sequence", PARTNER_SEQUENCE) : dueRows.neq("sequence", PARTNER_SEQUENCE);
+  dueRows = own ? dueRows.eq("sequence", own.sequence) : dueRows.not("sequence", "in", `(${LANE_SEQUENCES.join(",")})`);
   const { data: rows, error } = await dueRows
     .lte("next_at", new Date(now).toISOString())
     .order("step", { ascending: false })
@@ -862,7 +920,7 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
     if (!dryRun) await update(row.id, { status: "skipped", stop_reason: why });
   }
 
-  const picked = partners ? choosePartnerLane(sendable, state.partner, now, limit) : choose(sendable, state, now, limit);
+  const picked = own ? choosePartnerLane(sendable, state[lane], now, limit, own) : choose(sendable, state, now, limit);
   out.held += picked.held;
 
   // Times per mailbox, so each one's emails are evenly apart whatever the
@@ -1016,18 +1074,19 @@ const APP_OPT_OUT_SOURCE = { opt_out_link: "unsubscribe_link", opt_out_reply: "r
  * A strategic partner who asks us to stop is invited to join the app, so the
  * app must know too: their address goes on its own opt-out list
  * (email_opt_outs, every list), and no email from the app reaches them if
- * they ever sign up. Only for partners: nobody else in this outbox is being
- * asked to open an account by us. Never fails the caller.
+ * they ever sign up. The same for a creator in the automated outreach
+ * (pillar 2), who is asked to open an account too. Never fails the caller.
  */
 export async function tellAppOptOut(row, why, { query } = {}) {
-  if (row?.sequence !== PARTNER_SEQUENCE || !row.to_email || !APP_OPT_OUT_SOURCE[why]) return false;
+  if (!LANE_SEQUENCES.includes(row?.sequence) || !row.to_email || !APP_OPT_OUT_SOURCE[why]) return false;
+  const what = row.sequence === PARTNER_SEQUENCE ? "creator partner invitation" : "creator outreach";
   try {
     const run = query || (await import("./cloudsql.js")).cloudSqlQuery;
     await run(
       `insert into email_opt_outs (email, source, note) values (lower($1), $2, $3)
        on conflict (email) do update set lists = null, source = excluded.source`,
       [String(row.to_email).trim(), APP_OPT_OUT_SOURCE[why],
-        `creator partner invitation (linkable-ops${why === "complaint" ? ", marked as spam" : ""})`], "prod");
+        `${what} (linkable-ops${why === "complaint" ? ", marked as spam" : ""})`], "prod");
     return true;
   } catch (err) {
     console.error("telling the app about an opt-out failed:", err.message);
@@ -1143,8 +1202,9 @@ export async function trackOutcomes({ query } = {}) {
       patch.signed_up_at = new Date(user.created).toISOString();
       patch.signed_up_user_id = user.id;
       out.signed_up += 1;
-      // A strategic partner who has registered gets no more invitations.
-      if (row.sequence === PARTNER_SEQUENCE && row.status === "active") {
+      // A strategic partner who has registered gets no more invitations, and
+      // a creator who has registered no more of the acquisition emails.
+      if (LANE_SEQUENCES.includes(row.sequence) && row.status === "active") {
         patch.status = "done";
         patch.stop_reason = "signed up";
       }
