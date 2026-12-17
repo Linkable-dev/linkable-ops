@@ -347,17 +347,18 @@ function sinceDays(raw) {
 // is only ever a bound parameter.
 const timeZone = (raw) => (/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(String(raw || "")) ? String(raw) : "UTC");
 
-// Pitch day by day ($1 time zone, $2 days a page, $3 days back from today).
-// Every pitch counts once per thing that happened to it, on the day it
-// happened; a day when nothing happened is still a line.
-const DAILY_SQL = `
+// Pitch day by day: a CTE "d" with one line a day from today back to the
+// first pitch sent, or back the given number of days ($1 time zone, $2 days
+// when there is a period). Every pitch counts once per thing that happened
+// to it, on the day it happened; a day when nothing happened is still a line.
+const dailyCte = (days) => `
   WITH b AS (
     SELECT (now() AT TIME ZONE $1)::date AS today,
            (SELECT (min(sent_at) AT TIME ZONE $1)::date FROM pitches WHERE deleted = '-infinity' AND sent_at IS NOT NULL) AS first
   ), days AS (
-    SELECT d::date AS day
-      FROM b, generate_series((b.today - $3::int)::timestamp,
-                              GREATEST(b.first, b.today - $3::int - $2::int + 1)::timestamp, '-1 day') d
+    SELECT g::date AS day
+      FROM b, generate_series(b.today::timestamp,
+                              ${days ? "GREATEST(b.first, b.today - $2::int + 1)" : "b.first"}::timestamp, '-1 day') g
      WHERE b.first IS NOT NULL
   ), counts AS (
     SELECT (x.at AT TIME ZONE $1)::date AS day,
@@ -374,13 +375,17 @@ const DAILY_SQL = `
                                 ('accepted', p.accepted_at), ('trial', p.trial_started_at), ('paid', p.brand_paid_at)) x(kind, at)
      WHERE p.deleted = '-infinity' AND p.sent_at IS NOT NULL AND x.at IS NOT NULL
      GROUP BY 1
-  )
-  SELECT to_char(days.day, 'YYYY-MM-DD') AS day,
-         COALESCE(c.sent, 0) AS sent, COALESCE(c.creators, 0) AS creators, COALESCE(c.brands, 0) AS brands,
-         COALESCE(c.viewed, 0) AS viewed, COALESCE(c.replied, 0) AS replied, COALESCE(c.accepted, 0) AS accepted,
-         COALESCE(c.trials, 0) AS trials, COALESCE(c.paying, 0) AS paying
-    FROM days LEFT JOIN counts c ON c.day = days.day
-   ORDER BY days.day DESC`;
+  ), d AS (
+    SELECT days.day,
+           COALESCE(c.sent, 0) AS sent, COALESCE(c.creators, 0) AS creators, COALESCE(c.brands, 0) AS brands,
+           COALESCE(c.viewed, 0) AS viewed, COALESCE(c.replied, 0) AS replied, COALESCE(c.accepted, 0) AS accepted,
+           COALESCE(c.trials, 0) AS trials, COALESCE(c.paying, 0) AS paying
+      FROM days LEFT JOIN counts c ON c.day = days.day
+  )`;
+const DAILY_NUMBERS = ["sent", "creators", "brands", "viewed", "replied", "accepted", "trials", "paying"];
+const DAILY_COLUMNS = `to_char(d.day, 'YYYY-MM-DD') AS day, ${DAILY_NUMBERS.map((k) => `d.${k}`).join(", ")}`;
+const DAILY_SORTS = { day: "d.day", ...Object.fromEntries(DAILY_NUMBERS.map((k) => [k, `d.${k}`])) };
+const DAILY_FILTERS = { day: dateFilter("d.day"), ...Object.fromEntries(DAILY_NUMBERS.map((k) => [k, numberFilter(`d.${k}`)])) };
 
 const pageOf = (q, def = 25) => ({
   limit: Math.min(Math.max(parseInt(q.limit) || def, 1), 100),
@@ -591,33 +596,61 @@ export function pitchRoutes({ query = cloudSqlQuery, sign = signedUrls, reviews 
     }
   });
 
-  // GET /api/pitch/daily?limit=30&offset=0&tz=Europe/Rome — one line a day,
-  // newest first, from today back to the first pitch sent. Each number is
-  // what happened that day (sent, first opened, replied…), in the admin's
-  // own time zone, so a day here is the day they lived.
-  router.get("/daily", async (req, res) => {
-    const { limit, offset } = pageOf(req.query, 30);
-    const run = async (tz) => {
-      const [{ rows }, span] = await Promise.all([
-        query(DAILY_SQL, [tz, limit, offset]),
-        query(
-          `SELECT GREATEST((now() AT TIME ZONE $1)::date - (min(sent_at) AT TIME ZONE $1)::date + 1, 0)::int AS n
-             FROM pitches WHERE deleted = '-infinity' AND sent_at IS NOT NULL`,
-          [tz],
-        ),
-      ]);
-      return { available: true, tz, items: rows, total: span.rows[0]?.n ?? 0 };
-    };
+  // A zone name Postgres does not know counts the days in UTC instead.
+  const inZone = async (res, tz, run, missing) => {
     try {
-      res.json(await run(timeZone(req.query.tz)));
+      res.json(await run(tz));
     } catch (e) {
-      if (notPromoted(e)) return res.json({ available: false, items: [], total: 0 });
-      // A zone name Postgres does not know: count the days in UTC instead.
+      if (notPromoted(e)) return res.json(missing);
       if (e?.code === "22023") {
         try { return res.json(await run("UTC")); } catch (again) { return res.status(500).json({ error: again.message }); }
       }
       res.status(500).json({ error: e.message });
     }
+  };
+
+  // GET /api/pitch/daily/summary?days=30&tz=Europe/Rome — the period's
+  // totals, counted on the day each thing happened, and every day of it,
+  // oldest first, for the chart. Days are the admin's own.
+  router.get("/daily/summary", (req, res) => {
+    const days = sinceDays(req.query.days);
+    return inZone(res, timeZone(req.query.tz), async (tz) => {
+      const params = days ? [tz, days] : [tz];
+      const since = days ? "AND (sent_at AT TIME ZONE $1)::date > (now() AT TIME ZONE $1)::date - $2::int" : "AND $1::text IS NOT NULL";
+      const [{ rows }, who] = await Promise.all([
+        query(`${dailyCte(days)} SELECT ${DAILY_COLUMNS} FROM d ORDER BY d.day ASC`, params),
+        query(
+          `SELECT count(DISTINCT creator_user_id)::int AS creators, count(DISTINCT pitch_brand_id)::int AS brands
+             FROM pitches WHERE deleted = '-infinity' AND sent_at IS NOT NULL ${since}`,
+          params,
+        ),
+      ]);
+      const totals = Object.fromEntries(DAILY_NUMBERS.map((k) => [k, rows.reduce((n, r) => n + (r[k] || 0), 0)]));
+      // A creator who sent on two days is one creator.
+      totals.creators = who.rows[0]?.creators ?? 0;
+      totals.brands = who.rows[0]?.brands ?? 0;
+      return { available: true, tz, days, totals, day_count: rows.length, series: rows };
+    }, { available: false });
+  });
+
+  // GET /api/pitch/daily?days=30&limit=25&offset=0&tz=&sortBy=&sortDir=&filter[col]=
+  // — the period one line a day, newest first unless sorted otherwise.
+  router.get("/daily", (req, res) => {
+    const { limit, offset } = pageOf(req.query);
+    const days = sinceDays(req.query.days);
+    return inZone(res, timeZone(req.query.tz), async (tz) => {
+      const params = days ? [tz, days] : [tz];
+      const conds = filterConditions(parseColumnFilters(req.query), DAILY_FILTERS, params);
+      const where = conds.length ? `WHERE ${conds.join(" AND ")}` : "";
+      const order = orderBySql(req.query, DAILY_SORTS, "d.day DESC");
+      const countParams = [...params];
+      params.push(limit, offset);
+      const [{ rows }, count] = await Promise.all([
+        query(`${dailyCte(days)} SELECT ${DAILY_COLUMNS} FROM d ${where} ORDER BY ${order} LIMIT $${params.length - 1} OFFSET $${params.length}`, params),
+        query(`${dailyCte(days)} SELECT count(*)::int AS n FROM d ${where}`, countParams),
+      ]);
+      return { available: true, tz, items: rows, total: count.rows[0]?.n ?? 0 };
+    }, { available: false, items: [], total: 0 });
   });
 
   // GET /api/pitch/pitches?view=sent|drafts|all&limit=&offset=&sortBy=&sortDir=&filter[col]=
