@@ -101,7 +101,8 @@ test("when no calls are live the wording does not say brands are looking", () =>
 test("the plan's keywords are searched, high priority twice as often, UK and US apart", () => {
   assert.equal(SEARCHES.length, 14);
   assert.equal(SEARCHES.filter((s) => s.priority === "high").length, 10);
-  assert.deepEqual(nextSearch({}), { key: "0:UK:instagram", text: "Creator educator", country: "UK", platform: "instagram", runs: 0, weight: 0 });
+  assert.deepEqual(nextSearch({}), { key: "0:UK:instagram", text: "Creator educator", bio: SEARCHES[0].bio, country: "UK", platform: "instagram", runs: 0, weight: 0 });
+  for (const s of SEARCHES) assert.ok(s.bio.length >= 3 && s.bio.every((w) => w === w.toLowerCase() && w.length >= 5), s.text);
   // Each platform in turn, then the other country.
   assert.equal(nextSearch({ "0:UK:instagram": 1 }).key, "0:UK:tiktok");
   assert.equal(nextSearch({ "0:UK:instagram": 1, "0:UK:tiktok": 1 }).key, "0:UK:youtube");
@@ -124,6 +125,11 @@ test("the weights are the plan's and 80 qualifies, 90 goes first", () => {
   assert.deepEqual([v.qualified, v.priority, v.segment], [true, false, "coach"]);
   assert.equal(verdict({ ...good, audience: 100, authority: 95, alignment: 95 }, {}).priority, true);
   assert.equal(verdict({ ...good, audience: 80 }, {}).qualified, false); // 78
+  // A page on the web has no engagement rate: the other four make the hundred.
+  const page = { ...good, audience: 90, authority: 65, alignment: 95, engagement: 50, distribution: 60 };
+  assert.equal(verdict(page, {}).total, 78);
+  assert.equal(verdict(page, { platform: "web" }).total, 81);
+  assert.equal(verdict(page, { platform: "web" }).qualified, true);
   assert.equal(verdict({ ...good, segment: "none" }, {}).qualified, false);
   assert.equal(verdict({ ...good, topic: "Brand deals!" }, {}).qualified, false);
   assert.equal(verdict({ ...good, audience: 900 }, {}).qualified, false); // not a score
