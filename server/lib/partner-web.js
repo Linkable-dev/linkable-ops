@@ -150,14 +150,32 @@ export function pageKey(raw) {
 export const WEB_TOPICS = [
   { kind: "community", text: "communities for content creators, UGC creators or influencers (on Skool, Circle, Discord, Facebook groups, or a paid membership) that help members land brand deals" },
   { kind: "course", text: "online courses, templates, media kit or pitch template shops and other paid resources that teach creators how to pitch brands and get paid partnerships" },
-  { kind: "newsletter", text: "newsletters, blogs and podcasts written for content creators about the creator economy, brand deals and creator income" },
+  { kind: "newsletter", text: "newsletters and blogs written for content creators about the creator economy, brand deals and creator income, run by a named person with their own site" },
   { kind: "coach", text: "coaches and mentors for UGC creators and influencers who have their own website and a coaching programme" },
+  { kind: "ugc", text: "UGC coaches and UGC educators: people who teach beginners how to become a UGC creator and get paid by brands, with their own website" },
+  { kind: "podcast", text: "podcasts and YouTube channels for content creators about getting brand deals and earning as a creator, whose host has their own website" },
+  { kind: "influencer-coach", text: "influencer coaches and Instagram or TikTok growth educators who teach influencers how to work with brands and monetise, with their own website" },
+  { kind: "media-kit", text: "people who sell media kit templates, rate cards, pitch email templates or brand outreach guides to content creators from their own site" },
+  { kind: "micro", text: "educators who teach micro-influencers and small creators (under 10k followers) how to land their first paid brand collaborations" },
+  { kind: "niche", text: "creators who teach other creators in one niche (travel, food, beauty, fashion, fitness, parenting or books) how to pitch and work with brands in that niche" },
 ];
 const WEB_PEOPLE = 6;
 const WEB_SEARCHES = 4;
-// The web is where these people are found (Luca, 17 Dec 2026): four looks a
-// day, each a different kind of person or country, about a dollar in all.
-export const WEB_RUNS_A_DAY = 4;
+// The web is where these people are found (Luca, 17 Dec 2026), so it runs
+// through the working day: a look every half hour while fewer than
+// WEB_WAITING_ENOUGH people wait to be read, each a different kind of person
+// or country. A look costs about 30 cents.
+export const WEB_RUNS_A_DAY = 16;
+const WEB_WAITING_ENOUGH = 40;
+
+// Pages on somebody else's platform: no contact address of the person's own
+// is published there, so they are not a "website" we can read one from.
+const PLATFORM_HOSTS = /(^|\.)(apple\.com|spotify\.com|youtube\.com|youtu\.be|instagram\.com|tiktok\.com|facebook\.com|linkedin\.com|x\.com|twitter\.com|pinterest\.com|substack\.com|beehiiv\.com|medium\.com|skool\.com|circle\.so|discord\.(com|gg)|patreon\.com|gumroad\.com|stan\.store|linktr\.ee|beacons\.ai|etsy\.com|amazon\.[a-z.]+|udemy\.com|skillshare\.com|teachable\.com|thinkific\.com|kajabi\.com|podia\.com|netlify\.app|vercel\.app|carrd\.co|notion\.site|google\.com)$/i;
+
+/** Whether an address is a person's or business's own site. Pure. */
+export function ownSite(raw) {
+  try { return !PLATFORM_HOSTS.test(new URL(String(raw || "")).hostname.toLowerCase().replace(/^www\./, "")); } catch { return false; }
+}
 
 export function nextWebSearch(state = {}) {
   let best = null;
@@ -177,7 +195,7 @@ Search the web for the kind of person described in the request. We prefer people
 - name: the person's name, or the name of the community, course or publication when no person is named.
 - first_name: the person's first name when a person is plainly named; otherwise an empty string.
 - url: the page of the community, course, newsletter or programme itself.
-- website: the person's or the business's OWN website, where a contact address is likely to be published (a contact or about page). It can be the same as url. Not a social profile, not a marketplace, not a platform's own home page.
+- website: the person's or the business's OWN website on their own domain, where a contact address is likely to be published (a contact or about page). It can be the same as url. Not a social profile, a podcast or newsletter platform page, a marketplace or a course platform. Somebody with no website of their own is left out.
 - audience: the number of members, subscribers or students when the page states one; otherwise 0.
 - country: "UK" or "US" when the pages show where they are based; otherwise an empty string.
 - description: two or three plain sentences on who they teach and what, from what the pages say. No praise, no guesses.
@@ -200,7 +218,7 @@ export function peopleIn(text) {
     if (!p || typeof p !== "object") continue;
     const url = String(p.url || "").trim();
     const website = String(p.website || url).trim();
-    if (urlProblem(url) || urlProblem(website)) continue;
+    if (urlProblem(url) || urlProblem(website) || !ownSite(website)) continue;
     const name = String(p.name || "").replace(/\s+/g, " ").trim().slice(0, 120);
     const description = String(p.description || "").replace(/\s+/g, " ").trim().slice(0, 900);
     if (!name || description.length < 30) continue;
@@ -228,10 +246,15 @@ export async function researchWeb({ ask = claudeMessage, now = new Date(), force
   const state = value && typeof value === "object" ? value : {};
   const today = state.day === day(now) ? Number(state.count) || 1 : 0;
   if (!force && today >= WEB_RUNS_A_DAY) return { skipped: "already looked today" };
+  if (!force) {
+    const { count } = await supabase.from(TABLE).select("id", { count: "exact", head: true }).eq("platform", "web").in("status", ["found", "enriched"]);
+    if ((count || 0) >= WEB_WAITING_ENOUGH) return { skipped: "enough people are waiting to be read" };
+  }
   const pick = nextWebSearch(state.runs || {});
 
-  const { data: knownRows } = await supabase.from(TABLE).select("handle").eq("platform", "web").limit(2000);
+  const { data: knownRows } = await supabase.from(TABLE).select("handle,full_name").eq("platform", "web").order("found_at", { ascending: false }).limit(2000);
   const known = (knownRows || []).map((r) => r.handle);
+  const knownNames = (knownRows || []).map((r) => (r.full_name ? `${r.full_name} (${r.handle})` : r.handle));
   // The day is taken before the search: a run that is cut short must not be
   // paid for again an hour later.
   await keep("partner_web_state", { ...state, day: day(now), count: today + 1, runs: { ...(state.runs || {}), [pick.key]: pick.runs + 1 } });
@@ -245,7 +268,7 @@ export async function researchWeb({ ask = claudeMessage, now = new Date(), force
     tools: [{ type: "web_search_20260318", name: "web_search", max_uses: WEB_SEARCHES }],
     messages: [{
       role: "user",
-      content: `Find up to ${WEB_PEOPLE}: ${pick.text}.\nCountry: ${COUNTRIES[pick.country]}.\n\nAlready known, leave these out:\n${known.slice(0, 300).join("\n") || "(nobody yet)"}`,
+      content: `Find up to ${WEB_PEOPLE}: ${pick.text}.\nCountry: ${COUNTRIES[pick.country]}.\n\nAlready known, leave these out:\n${knownNames.slice(0, 400).join("\n") || "(nobody yet)"}`,
     }],
     signal: AbortSignal.timeout(50_000),
   });
@@ -327,6 +350,18 @@ export function addressAccepted(verdict, email, website) {
   return verdict === "valid" || (verdict === "accept_all" && ownDomain(email, website));
 }
 
+/** "ada@adateaches.com" for Ada at adateaches.com (or shop.adateaches.com):
+ *  the likeliest address of a named person on their own site. "" when there
+ *  is no plain first name or the site is not their own. Pure. */
+export function guessedEmail(firstName, website) {
+  const first = String(firstName || "").trim().toLowerCase();
+  if (!/^[a-z]{2,20}$/.test(first) || !ownSite(website)) return "";
+  let host;
+  try { host = new URL(String(website)).hostname.toLowerCase(); } catch { return ""; }
+  host = host.replace(/^(www|shop|store|learn|courses?|academy|app|go|join|members?|community|blog)\./, "");
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? `${first}@${host}` : "";
+}
+
 /** The checker's verdict, or "timeout" when it takes too long to wait for. */
 async function inTime(verify, email) {
   let timer;
@@ -365,7 +400,7 @@ export async function publishedEmail(website, { read = (u) => readPage(u, { ms: 
  *  called valid by Hunter, or they are left out. */
 export async function addressWebCandidates({ read, verify = hunterVerify, limit = ADDRESS_PER_RUN, until = Infinity } = {}) {
   // Least recently touched first, so one that had to wait goes to the back.
-  const { data, error } = await supabase.from(TABLE).select("id,handle,links,source_url").eq("platform", "web").eq("status", "found")
+  const { data, error } = await supabase.from(TABLE).select("id,handle,links,source_url,first_name").eq("platform", "web").eq("status", "found")
     .order("updated_at", { ascending: true }).limit(limit);
   if (error) throw new Error(error.message);
   const out = { looked: 0, kept: 0 };
@@ -376,6 +411,16 @@ export async function addressWebCandidates({ read, verify = hunterVerify, limit 
     out.looked += 1;
     const at = new Date().toISOString();
     if (!email) {
+      // No address on the site: a named person on their own domain is tried
+      // at firstname@, and kept only when the checker confirms the mailbox.
+      const guess = guessedEmail(row.first_name, website);
+      const sure = guess ? await inTime(verify, guess) : "";
+      if (sure === "stop") { out.stopped = "the address checker"; out.looked -= 1; break; }
+      if (sure === "valid") {
+        out.kept += 1; out.guessed = (out.guessed || 0) + 1;
+        await patch(row.id, { status: "enriched", email: guess, email_status: "valid", skip_reason: null, enriched_at: at });
+        continue;
+      }
       await patch(row.id, { status: "no_email", skip_reason: "No address is published on their site.", enriched_at: at });
       continue;
     }

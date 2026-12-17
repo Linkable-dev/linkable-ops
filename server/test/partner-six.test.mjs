@@ -263,3 +263,19 @@ test("an address is looked for on the pages a site links to as contact or about"
   assert.equal(shieldedEmail("zz"), "");
   assert.deepEqual(emailsIn(`<a class="__cf_email__" data-cfemail="${hex}">[email&#160;protected]</a>`), ["a@b.co"]);
 });
+
+test("a platform page is not a person's own site, and a named person is tried at firstname@", async () => {
+  const { ownSite, guessedEmail, addressWebCandidates: _a } = await import("../lib/partner-web.js");
+  assert.equal(ownSite("https://adateaches.co.uk/course"), true);
+  for (const u of ["https://podcasts.apple.com/us/podcast/x/id1", "https://ada.beehiiv.com/", "https://www.skool.com/ugc", "https://ada.netlify.app/", "not a url"]) assert.equal(ownSite(u), false, u);
+  const one = (website) => ({ name: "Ada Teaches", url: "https://adateaches.co.uk/course", website, description: "Teaches content creators how to pitch brands and price their work." });
+  const text = "```json\n" + JSON.stringify([one("https://adateaches.co.uk/"), { ...one("https://podcasts.apple.com/us/podcast/x/id1"), url: "https://podcasts.apple.com/us/podcast/x/id1" }]) + "\n```";
+  assert.equal(peopleIn(text).length, 1);
+  assert.equal(guessedEmail("Ada", "https://shop.adateaches.co.uk/"), "ada@adateaches.co.uk");
+  assert.equal(guessedEmail("Ada", "https://www.adateaches.com/x"), "ada@adateaches.com");
+  assert.equal(guessedEmail("", "https://adateaches.com/"), "");
+  assert.equal(guessedEmail("Ada Lovelace", "https://adateaches.com/"), "");
+  assert.equal(guessedEmail("Ada", "https://ada.substack.com/"), "");
+  assert.equal(typeof _a, "function");
+  assert.ok(WEB_TOPICS.length >= 10 && new Set(WEB_TOPICS.map((t) => t.kind)).size === WEB_TOPICS.length);
+});
