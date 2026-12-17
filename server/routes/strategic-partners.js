@@ -44,7 +44,7 @@ export function strategicPartnersRoutes({
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.filter((id) => UUID.test(String(id))).slice(0, 40) : [];
     if (!ids.length) throw fail(400, "Choose who to write to.");
     const s = await settings();
-    return enrol({ ids, dailyNew: s.partner_daily_new, admin: req.admin });
+    return enrol({ ids, dailyMost: s.partner_daily_new, admin: req.admin });
   }));
 
   // POST /api/strategic-partners/candidates/:id/reject

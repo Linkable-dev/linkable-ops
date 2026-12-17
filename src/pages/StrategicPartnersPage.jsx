@@ -19,17 +19,19 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { useConfirm } from "../components/ui/ConfirmDialog";
 import { HelpList, HelpTip } from "../components/gtm/QueueParts";
 import { Banner } from "../components/pitch/PitchParts";
-import { PARTNER_VIEWS, partnerProgress, partnerOutreach, scoreLine } from "../components/gtm/strategicPartners.js";
+import { PARTNER_VIEWS, SEGMENT_LABELS, partnerProgress, partnerOutreach, scoreLine, weekLine } from "../components/gtm/strategicPartners.js";
 
 const PAGE = 10;
 
 const HELP = [
-  ["Who", "People who teach, coach or lead other creators, in the UK and the US. Their followers are creators, so one of them can bring many."],
-  ["Find and qualify", "Every hour of the working day: one search, then each new profile is read and scored 1 to 5 on audience, credibility and reach. Under 3 on any, or under 11 of 15 in all, is left out. This spends provider credits, up to the daily number."],
-  ["To write to", "Qualified people wait here until you press Send, or until “Write to them automatically” is on."],
-  ["The emails", "Four over 21 days (days 0, 4, 11, 21) from influencer@. They offer three months of Pitch Pro with nothing asked, and ask before sending any link. They share the creator mailbox’s daily limit."],
-  ["A yes", "The reply carries a private invitation link, valid for 24 hours. If the app can’t make the link, the reply waits for you in Outreach and you can make one here."],
-  ["After", "The app gives three months of Pitch Pro and follows up. They show under Pitch → Partners → Invited."],
+  ["Who", "People who teach, coach or lead other creators, in the UK and the US: 500 in all, half in each country, in five kinds (educators 150, coaches 100, community owners 100, creator economy content 100, courses and resources 50)."],
+  ["Find and qualify", "Every hour of the working day: one search with the plan’s keywords, then each new profile is read and scored out of 100 (audience 35, authority 25, fit with pitching 20, engagement 10, reach 10). 80 or more qualifies; 90 or more goes first. This spends provider credits, up to the daily number."],
+  ["To write to", "Qualified people wait here, best score first, until you press Send or until “Write to them automatically” is on."],
+  ["The weeks", "50 new people in week 1, then 75, 100, 125 and 150. A week that falls short is caught up later. What is left for the week is shared over its remaining working days."],
+  ["The emails", "Four, on days 1, 5, 12 and 21, from The Linkable Team at influencer@. They offer three months of Pitch Pro with no strings attached and never mention the affiliate side. Emails 2 and 3 each carry three brands with a pitching idea, written the day before from the calls that are live. They stop at a reply, a sign up or an opt out."],
+  ["A yes", "The reply carries a private invitation link: theirs alone, valid for 24 hours, and only for the address we wrote to. If the app can’t make the link, the reply waits for you in Outreach and you can make one here."],
+  ["After", "The app gives three months of Pitch Pro and follows up; the video and the 50% commission are offered there, about five days in. They show under Pitch → Partners → Invited."],
+  ["Not counted yet", "Two of the plan’s targets have nothing to count them with: permanent link placements (75), and brand trials and paying brands that came from these pitches (100 and 30)."],
 ];
 
 function Progress({ label, value, goal }) {
@@ -94,13 +96,19 @@ function CandidateCard({ c, view, onSend, onReject, busy }) {
         </div>
       </div>
       {c.biography && <div style={{ fontSize: 13, lineHeight: 1.55, whiteSpace: "pre-wrap", marginTop: 12 }}>{c.biography}</div>}
-      {c.scores && <div style={{ fontSize: 12, color: t.textMuted, marginTop: 10 }}>{scoreLine(c.scores)}</div>}
+      {c.scores && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 10 }}>
+          {c.score >= 90 && <Tag color="#16A34A">High priority</Tag>}
+          {c.segment && <Tag color="#2563EB">{SEGMENT_LABELS[c.segment] || c.segment}</Tag>}
+          <span style={{ fontSize: 12, color: t.textMuted }}>{scoreLine(c.scores, c.score)}</span>
+        </div>
+      )}
       {c.reason && <div style={{ fontSize: 13, marginTop: 6, color: t.textMid }}>{c.reason}</div>}
       {c.skip_reason && <div style={{ fontSize: 13, marginTop: 6, color: t.textMid }}>{c.skip_reason}</div>}
-      {c.opening && (
+      {c.topic && (
         <div style={{ marginTop: 12 }}>
-          <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", color: t.textMuted, marginBottom: 6 }}>First line of the email</div>
-          <div style={{ fontSize: 13, lineHeight: 1.55 }}>{c.opening}</div>
+          <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", color: t.textMuted, marginBottom: 6 }}>First email opens with</div>
+          <div style={{ fontSize: 13, lineHeight: 1.55 }}>{`We came across your content on ${c.topic} and really liked how you're helping creators secure more brand partnerships.`}</div>
         </div>
       )}
       {view === "enrolled" && c.enrolled_at && (
@@ -219,7 +227,7 @@ export default function StrategicPartnersPage() {
       partner_auto_send: {
         title: on ? "Write to qualified people automatically?" : "Stop writing automatically?",
         body: on
-          ? `Up to ${data.settings.partner_daily_new} qualified people a day get the first email from influencer@ without waiting for your Send, up to ${data.goals.reached} in all.`
+          ? `Qualified people get the first email from influencer@ without waiting for your Send: the week’s number (50, 75, 100, 125, 150), never more than ${data.settings.partner_daily_new} in a day or ${data.goals.reached} in all.`
           : "Qualified people wait for your Send again. Emails already started carry on.",
       },
     }[key];
@@ -230,7 +238,7 @@ export default function StrategicPartnersPage() {
   const send = async (c) => {
     const ok = await ask({
       title: `Write to ${c.full_name || `@${c.handle}`}?`,
-      body: `The first of four emails goes to ${c.email} from influencer@ in the next sending round. It offers three months of Pitch Pro.`,
+      body: `The first of four emails goes to ${c.email} from The Linkable Team (influencer@) in the next sending round. It offers three months of Pitch Pro.`,
       confirmLabel: "Send",
     });
     if (!ok) return;
@@ -238,7 +246,7 @@ export default function StrategicPartnersPage() {
     try {
       const res = await api.sendStrategicPartnerCandidates([c.id]);
       setNotice(res.enrolled ? `${c.full_name || `@${c.handle}`} gets the first email in the next sending round.`
-        : res.full ? "Today’s number is reached. Send again tomorrow, or raise the daily number."
+        : res.full ? "This week’s number for today is reached. Send again on the next working day."
         : `${c.full_name || `@${c.handle}`} was left out. See Left out for why.`);
       if (rows.length === 1 && offset > 0) setOffset(Math.max(0, offset - PAGE)); else loadList();
       loadSummary();
@@ -263,6 +271,7 @@ export default function StrategicPartnersPage() {
       const parts = [
         r.find?.found != null && `${r.find.found} found`,
         r.enrich?.looked != null && `${r.enrich.looked} profiles read`,
+        r.brands?.written ? `brands written for ${r.brands.written} emails` : "",
         r.qualify?.read != null && `${r.qualify.qualified} of ${r.qualify.read} qualified`,
         r.enrol?.enrolled != null && `${r.enrol.enrolled} handed to the sender`,
       ].filter(Boolean);
@@ -284,8 +293,8 @@ export default function StrategicPartnersPage() {
         <div style={{ flex: 1, minWidth: 0 }}>
           <h1 style={{ fontSize: 22, fontWeight: 600, color: t.text, margin: 0 }}>Strategic partners</h1>
           <p style={{ fontSize: 13, color: t.textMuted, margin: "4px 0 0", maxWidth: 760 }}>
-            People who teach or lead other creators, offered three months of Pitch Pro with nothing asked in return.
-            The plan: write to 500 in eight weeks.
+            People who teach or lead other creators, offered three months of Pitch Pro with no strings attached.
+            The plan: write to 500 over five weeks and measure for eight.
           </p>
         </div>
         <HelpTip title="Strategic partners"><HelpList items={HELP} /></HelpTip>
@@ -302,12 +311,19 @@ export default function StrategicPartnersPage() {
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 20 }}>
               <Progress label="People written to" value={f.reached} goal={data.goals.reached} />
               <Progress label="Pitch Pro started" value={p?.activations} goal={data.goals.activations} />
-              <Progress label="Partners promoting Linkable" value={p?.promoting} goal={data.goals.promoting} />
+              <Progress label="Partners who pitched this month" value={p?.activePartners} goal={data.goals.activePartners} />
+              <Progress label="Partners with a video live" value={p?.publishing} goal={data.goals.publishing} />
+              <Progress label="Creators they referred" value={p?.referred} goal={data.goals.referred} />
+              <Progress label="Referred creators who pay" value={p?.payingReferred} goal={data.goals.payingReferred} />
               <Progress label="Pitches in the last 30 days" value={p?.monthlyPitches} goal={data.goals.monthlyPitches} />
             </div>
-            <div style={{ fontSize: 12, color: t.textMuted, marginTop: 14, lineHeight: 1.6 }}>
-              {`${f.found} found · ${f.with_email} with an address · ${f.qualified} waiting for a Send · ${f.enrolled} handed to the sender · ${f.replied} replied · ${f.interested} said yes · ${f.opted_out} asked us to stop`}
-              {p ? ` · ${p.invited} invitation links made · ${p.active} of ${p.activations} have pitched` : ""}
+            <div style={{ fontSize: 13, marginTop: 16 }}>{weekLine(data.week, f.enrolled)}</div>
+            <div style={{ fontSize: 12, color: t.textMuted, marginTop: 8, lineHeight: 1.6 }}>
+              {`${f.found} found · ${f.with_email} with an address · ${f.qualified} waiting for a Send · ${f.enrolled} handed to the sender · ${f.replied} replied · ${f.interested} said yes · ${f.signed_up} signed up · ${f.opted_out} asked us to stop`}
+              {p ? ` · ${p.invited} invitation links made · ${p.partnerPitches} pitches by partners and ${p.referredPitches} by the creators they referred` : ""}
+            </div>
+            <div style={{ fontSize: 12, color: t.textMuted, marginTop: 6, lineHeight: 1.6 }}>
+              {[...data.segments.map((x) => `${x.label} ${x.enrolled} of ${x.share}`), ...data.countries.map((x) => `${x.key} ${x.enrolled} of ${x.share}`)].join(" · ")}
             </div>
             {data.partnersError && <div style={{ fontSize: 12, color: t.warning, marginTop: 8 }}>{data.partnersError}</div>}
           </Card>
@@ -328,9 +344,9 @@ export default function StrategicPartnersPage() {
               <NumberSetting value={s.partner_daily_credits} max={data.limits.partner_daily_credits} disabled={!!saving}
                              onSave={(n) => save("partner_daily_credits", n)} label="Credits a day" />
             </SettingRow>
-            <SettingRow last title="New people a day" about={`The most people who start the emails in a day. The creator mailbox’s own daily limit still applies. Up to ${data.limits.partner_daily_new}.`}>
+            <SettingRow last title="Most new people in a day" about={`A ceiling on top of the week’s number. The creator mailbox’s own daily limit still applies, and it is shared with the other creator emails. Up to ${data.limits.partner_daily_new}.`}>
               <NumberSetting value={s.partner_daily_new} max={data.limits.partner_daily_new} disabled={!!saving}
-                             onSave={(n) => save("partner_daily_new", n)} label="New people a day" />
+                             onSave={(n) => save("partner_daily_new", n)} label="Most new people in a day" />
             </SettingRow>
           </Card>
         </>

@@ -32,7 +32,7 @@ import { sendDue as sendDirectOutreach, trackOutcomes, claimRound } from "../lib
 import { findFounders, moveToFounders, founderHolds } from "../lib/founder-address.js";
 import { collectNames, submitNames } from "../lib/founder-names.js";
 import { answerPending } from "../lib/outreach-answers.js";
-import { runPipeline as runStrategicPartners } from "../lib/strategic-partners.js";
+import { runPipeline as runStrategicPartners, holds as partnerHolds } from "../lib/strategic-partners.js";
 
 // Decides whether a campaign's per-campaign schedule says "fire now". Returns
 // null if not due, or { cap } for the per-invocation cap when due.
@@ -245,8 +245,10 @@ export function cronRoutes() {
         founders = await moveToFounders({ dryRun }).catch((e) => ({ error: e.message }));
         hold = await founderHolds().catch(() => new Set());
       }
+      // Strategic partners whose next email has no brands written yet wait.
+      const wait = mine && !paused ? await partnerHolds().catch(() => new Set()) : new Set();
       const result = mine
-        ? await sendDirectOutreach({ dryRun, paused, hold, limit: Math.min(parseInt(req.query.limit) || 40, 40) })
+        ? await sendDirectOutreach({ dryRun, paused, hold, wait, limit: Math.min(parseInt(req.query.limit) || 40, 40) })
         : { due: 0, sent: 0, already_ran: true };
       if (founders) result.founders = founders;
       // Who joined Linkable since we wrote to them. A read of the product

@@ -33,10 +33,21 @@ export function partnerOutreach(o) {
   return { label: `Email ${o.step} of 4 sent`, color: "#2563EB" };
 }
 
-export function scoreLine(scores) {
+export function scoreLine(scores, score) {
   const s = scores || {};
-  const total = (Number(s.audience) || 0) + (Number(s.credibility) || 0) + (Number(s.distribution) || 0);
-  return `Audience ${s.audience || 0}/5 · Credibility ${s.credibility || 0}/5 · Reach ${s.distribution || 0}/5 · ${total} of 15`;
+  const n = (k) => Number(s[k]) || 0;
+  return `${Number(score) || 0} of 100 · Audience ${n("audience")} · Authority ${n("authority")} · Fit ${n("alignment")} · Engagement ${n("engagement")} · Reach ${n("distribution")}`;
+}
+
+export const SEGMENT_LABELS = {
+  educator: "Creator educator", coach: "Creator coach", community: "Community owner",
+  creator_economy: "Creator economy content", course: "Courses and resources",
+};
+
+/** "Week 2: 125 planned by Friday, 60 written to, 13 more today." */
+export function weekLine(week, enrolled) {
+  if (!week?.started) return "Not started. Week 1 begins on the Monday of the week the first person is written to: 50 people.";
+  return `Week ${week.number}: ${week.planned} planned by the end of it, ${enrolled} handed to the sender so far, room for ${week.room_today} more today.`;
 }
 
 /** An invited partner in Pitch → Partners → Invited: one line. */

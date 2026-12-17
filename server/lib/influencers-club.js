@@ -68,7 +68,8 @@ export function buildFilters(query) {
   f.engagement_percent = engagement;
 
   f.exclude_private_profile = true;
-  f.last_post = LAST_POST_WITHIN_DAYS;
+  // The provider takes "any", "90" or "365" and nothing else.
+  f.last_post = ["90", "365"].includes(query.last_post) ? query.last_post : LAST_POST_WITHIN_DAYS;
   f.type = ACCOUNT_TYPE;
 
   // The provider's location filter takes plain display names verbatim -
@@ -215,6 +216,7 @@ export async function enrichProfile(handle, { fetchImpl = fetch } = {}) {
     engagement: ig.engagement_percent ?? null,
     category: ig.category || "",
     verified: ig.is_verified === true,
+    lastPostAt: ig.most_recent_post_date || null,
     country: ig.country || "",
     links: Array.isArray(ig.links_in_bio) ? ig.links_in_bio.map((l) => (typeof l === "string" ? l : l?.url)).filter(Boolean).slice(0, 5) : [],
   };

@@ -59,45 +59,65 @@ const CREATOR_FOLLOW_UPS = [
     ],
   },
 ];
-// Strategic partners (pillar 1 of the creator acquisition plan): creator
-// educators, coaches and community owners in the UK and the US. Four emails
-// over 21 days (days 0, 4, 11 and 21) offering three months of Pitch Pro with
-// nothing asked in return. A yes gets a private invitation link from the
-// reply (lib/outreach-answers.js); nobody is sent the link unasked.
-const PARTNER_GIFT =
-  "I'd like to give you three months of Pitch Pro, free: 100 pitches a month and Auto Pitch, which can send them for you. No commitment and nothing to post.";
+// Strategic partners ("Pillar 1: Creator Partners", Federico, 16 Dec 2026):
+// people who teach or lead other creators, in the UK and the US. Four emails
+// on days 1, 5, 12 and 21, in the plan's own words, from the team. They
+// offer three months of Pitch Pro and nothing else: no affiliate commission,
+// no extension, no link until they say yes (lib/outreach-answers.js).
+// Emails 2 and 3 carry three brands each, written on the day
+// (lib/strategic-partners.js); each email has its own subject.
 export const PARTNER_SEQUENCE = "creator_partner";
+const PARTNER_SIGN_OFF = "Best,\n{{signature}}";
 const PARTNER_STEPS = [
   {
     afterDays: 0,
-    subject: "three months of Pitch Pro for you",
-    body: ["{{greeting}}", "{{opening}}", WHAT_IT_IS, PARTNER_GIFT, "Want me to send you your invitation link?", SIGN_OFF],
+    subject: "A gift from Linkable",
+    body: [
+      "{{greeting}}",
+      "We came across your content on {{topic}} and really liked how you're helping creators secure more brand partnerships.",
+      "We've built Linkable to help creators discover relevant brands worldwide, reach their decision-makers directly and send personalised pitches.",
+      "We'd love to gift you three months of Pitch Pro, with absolutely no strings attached or expectation of content in return.",
+      "Would you be interested in trying it out?",
+      PARTNER_SIGN_OFF,
+    ],
   },
   {
     afterDays: 4,
+    subject: "{{subject2}}",
     body: [
       "{{greeting}}",
-      "{{brandsLine}}",
-      "With Pitch Pro you could pitch each of them this week. The three months are still yours if you'd like them.",
-      SIGN_OFF,
+      "{{intro2}}",
+      "{{brands2}}",
+      "With Linkable, creators can discover relevant opportunities, reach brand decision-makers directly and generate personalised pitches based on their content and the brand's products.",
+      "We'd love to give you complimentary access so you can explore these opportunities yourself.",
+      "Would you be interested?",
+      PARTNER_SIGN_OFF,
     ],
   },
   {
     afterDays: 7,
+    subject: "{{subject3}}",
     body: [
       "{{greeting}}",
-      "One thing about pitching. The slow part is rarely the proposal. It's finding who to write to at the brand, and chasing an answer afterwards. Pitch does both for you, so the time goes into choosing the right brands.",
-      "If you'd like to try it with the people you teach, the three months of Pitch Pro are open to you. Just say yes and I'll send the link.",
-      SIGN_OFF,
+      "{{intro3}}",
+      "{{brands3}}",
+      "One way to stand out when pitching is to lead with a specific content idea and explain how it could benefit the brand, rather than simply introducing yourself.",
+      "Linkable helps creators develop these ideas, find the right decision-makers and automate personalised pitches and follow-ups.",
+      "Our invitation to try Pitch Pro for three months remains open if you'd like to explore it.",
+      PARTNER_SIGN_OFF,
     ],
   },
   {
-    afterDays: 10,
+    afterDays: 9,
+    subject: "Your invitation to Pitch Pro",
     body: [
       "{{greeting}}",
-      "Last one from me. The three months of Pitch Pro stay open for you: reply yes and I'll send your invitation link.",
-      "Either way, good luck with it.",
-      SIGN_OFF,
+      "Just wanted to follow up one final time on our invitation.",
+      "Given the work you're doing within the creator community, we'd love for you to experience Linkable.",
+      "You'd have full access to Pitch Pro for three months, including personalised brand discovery, decision-maker contacts, AI-powered pitching and automated follow-ups.",
+      "There's absolutely no commitment or expectation of anything in return.",
+      "Would you like us to set you up?",
+      PARTNER_SIGN_OFF,
     ],
   },
 ];
@@ -744,7 +764,7 @@ export async function assignMatches(rows, { now = new Date(), dryRun = false, po
   return assigned;
 }
 
-export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null, hold = new Set() } = {}) {
+export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null, hold = new Set(), wait = new Set() } = {}) {
   const out = { due: 0, sent: 0, stopped: 0, failed: 0, held: 0, dry_run: dryRun, log: [] };
   if (paused) return { ...out, paused: true };
   const day = new Date(now).getUTCDay();
@@ -775,6 +795,9 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
   for (const row of rows) {
     // A first email waiting for the founder's own address (founder-address.js).
     if ((row.step || 0) === 0 && hold.has(String(row.to_email).toLowerCase())) { out.held_for_founder += 1; continue; }
+    // A partner's email whose three brands are not written yet
+    // (strategic-partners.js): it goes in a later round, not without them.
+    if (wait.has(row.id)) { out.held += 1; continue; }
     const why = refusal(row, now);
     if (!why) { sendable.push(row); continue; }
     out.skipped += 1;
@@ -1018,7 +1041,7 @@ export async function trackOutcomes({ query } = {}) {
   const run = query || (await import("./cloudsql.js")).cloudSqlQuery;
   const { data: rows, error } = await supabase
     .from(TABLE)
-    .select("id,audience,to_email,handle,variables,first_sent_at,signed_up_at,signed_up_user_id,activated_at")
+    .select("id,audience,sequence,status,to_email,handle,variables,first_sent_at,signed_up_at,signed_up_user_id,activated_at")
     .not("first_sent_at", "is", null)
     .is("activated_at", null)
     .limit(5000);
@@ -1047,6 +1070,11 @@ export async function trackOutcomes({ query } = {}) {
       patch.signed_up_at = new Date(user.created).toISOString();
       patch.signed_up_user_id = user.id;
       out.signed_up += 1;
+      // A strategic partner who has registered gets no more invitations.
+      if (row.sequence === PARTNER_SEQUENCE && row.status === "active") {
+        patch.status = "done";
+        patch.stop_reason = "signed up";
+      }
     }
     if (used) {
       patch.activated_at = new Date(used).toISOString();

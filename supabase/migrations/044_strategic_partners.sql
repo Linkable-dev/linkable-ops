@@ -1,7 +1,8 @@
 -- Strategic partners: pillar 1 of the creator acquisition plan
--- (server/lib/strategic-partners.js). Creator educators, coaches and
--- community owners in the UK and the US, found on Influencers Club, read by
--- Claude, and handed to our own sender with the wording "creator_partner".
+-- ("Pillar 1: Creator Partners", 16 Dec 2026; server/lib/strategic-partners.js).
+-- People who teach or lead other creators, in the UK and the US, found on
+-- Influencers Club, scored by Claude out of 100 (80 qualifies), and handed
+-- to our own sender with the wording "creator_partner".
 --
 -- prospector_outbox.sequence gains the value creator_partner (no constraint
 -- on that column, so nothing to alter).
@@ -28,11 +29,16 @@ create table if not exists public.strategic_partner_candidates (
   category      text,
   verified      boolean,
   links         jsonb not null default '[]'::jsonb,
-  -- {audience, credibility, distribution}, each 1 to 5.
+  last_post_at  timestamptz,
+  -- {audience, authority, alignment, engagement, distribution}, each 0 to
+  -- 100; score is their weighted total (35/25/20/10/10).
   scores        jsonb,
+  score         integer,
+  -- educator | coach | community | creator_economy | course
+  segment       text,
   reason        text,
-  -- The first line of the first email, written from the bio and checked.
-  opening       text,
+  -- What their content teaches, for the first email ("your content on ...").
+  topic         text,
   skip_reason   text,
   outbox_id     uuid,
   -- What this person cost: provider credits and Claude, in US dollars.
@@ -48,6 +54,7 @@ create table if not exists public.strategic_partner_candidates (
 
 create unique index if not exists strategic_partner_candidates_handle_key on public.strategic_partner_candidates (handle);
 create index if not exists strategic_partner_candidates_status_idx on public.strategic_partner_candidates (status, updated_at desc);
+create index if not exists strategic_partner_candidates_score_idx on public.strategic_partner_candidates (score desc) where status = 'qualified';
 
 alter table public.strategic_partner_candidates enable row level security;
 

@@ -69,9 +69,10 @@ export const LINKS = {
 // from when the answer leaves) takes its place as the email is sent.
 export const PARTNER_INVITE_LINK = `${LINKS.signup}/partners/invite`;
 
-const FOR_PARTNER = `This person teaches, coaches or leads other creators, and we invited them as a strategic partner: three months of Pitch Pro, free, with nothing asked in return. The facts about that invitation are under "The strategic partner invitation" below, and they apply to this person.
+const FOR_PARTNER = `This person teaches, coaches or leads other creators, and we invited them to three months of Pitch Pro, free, with no strings attached. The facts about that invitation are under "The creator partner invitation" below, and they apply to this person.
+Our emails to them are from the team and signed "The Linkable Team". Write as "we", never "I", and greet them the way our emails did ("Hey Maya,").
 When they say yes, or ask for the link or how to start, give them ${PARTNER_INVITE_LINK} written exactly like that (their own private link takes its place when the email is sent), and say that it is their private link and works for 24 hours. For this person that is the link to give, not the sign-up link.
-Do not bring up the video, the commission or the partner link unless they ask about promoting Linkable or what else is possible.`;
+Keep to the gift: three months of Pitch Pro and nothing expected in return. Never mention an affiliate programme, a commission, a partner link, a video or a longer free period. If they ask about any of those, about promoting Linkable, about a paid partnership or about what we want from them beyond trying it, hand over: a person answers those.`;
 
 const RULES = `You answer emails for Linkable, a platform where ecommerce brands and creators work together. Someone we emailed has written back, and you write the reply that goes to them.
 
@@ -216,6 +217,9 @@ export function answerProblem(reply, factsText = known(), list = []) {
 export function partnerLinkProblem(reply, row, intent) {
   const has = String(reply || "").includes(PARTNER_INVITE_LINK);
   if (!isPartner(row)) return has ? "the answer has the partner invitation link, which is not for this person" : "";
+  // The invitation is the gift and nothing else (the plan's sequence rules).
+  const more = String(reply || "").match(/affiliate|commission|partner link|referral|\bvideo\b|12 months|twelve months|a year/i);
+  if (more) return `the answer mentions "${more[0]}": the affiliate side is not part of this invitation, hand over instead`;
   if (intent === "interested" && !has) return `they said yes, so the answer must carry ${PARTNER_INVITE_LINK}`;
   return "";
 }

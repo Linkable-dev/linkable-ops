@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PARTNER_VIEWS, partnerProgress, partnerOutreach, scoreLine, invitedLine } from "../../src/components/gtm/strategicPartners.js";
-import { VIEWS } from "../lib/strategic-partners.js";
+import { PARTNER_VIEWS, SEGMENT_LABELS, partnerProgress, partnerOutreach, scoreLine, weekLine, invitedLine } from "../../src/components/gtm/strategicPartners.js";
+import { VIEWS, SEGMENTS } from "../lib/strategic-partners.js";
 
 test("the page's tabs are the server's views", () => {
   assert.deepEqual(PARTNER_VIEWS.map((v) => v.value).sort(), Object.keys(VIEWS).sort());
@@ -24,8 +24,13 @@ test("where a person is in the emails", () => {
   assert.equal(partnerOutreach({ status: "done", step: 4 }).label, "All 4 sent, no answer");
 });
 
-test("scores and an invited partner's line", () => {
-  assert.equal(scoreLine({ audience: 5, credibility: 4, distribution: 3 }), "Audience 5/5 · Credibility 4/5 · Reach 3/5 · 12 of 15");
+test("scores, the week and an invited partner's line", () => {
+  assert.equal(scoreLine({ audience: 90, authority: 80, alignment: 85, engagement: 60, distribution: 70 }, 82),
+    "82 of 100 · Audience 90 · Authority 80 · Fit 85 · Engagement 60 · Reach 70");
+  assert.match(weekLine({ started: false }, 0), /Not started/);
+  assert.equal(weekLine({ started: true, number: 2, planned: 125, room_today: 17 }, 40),
+    "Week 2: 125 planned by the end of it, 40 handed to the sender so far, room for 17 more today.");
+  assert.deepEqual(Object.keys(SEGMENT_LABELS).sort(), Object.keys(SEGMENTS).sort());
   assert.equal(invitedLine({ activated_at: "A", pitches_sent: 0 }), "Started A · No pitch sent yet");
   assert.equal(invitedLine({ activated_at: "A", pitches_sent: 3, last_pitch_at: "B", link_expires_at: "C" }), "Started A · 3 pitches sent · last B · link works until C");
 });
