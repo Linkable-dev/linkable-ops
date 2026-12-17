@@ -104,6 +104,8 @@ const MIN_ENGAGEMENT = 1;
 const ENRICH_PER_RUN = 15;
 const QUALIFY_PER_RUN = 20;
 const RUN_MS = 42_000;
+// Enrolling stops here, so a run always answers inside the 60 seconds it has.
+const ENROL_BY_MS = 52_000;
 // Found and not yet looked at: with this many waiting, no new search.
 const BACKLOG_ENOUGH = 80;
 
@@ -612,7 +614,7 @@ export function chooseCreators(candidates, enrolled, room, target) {
  * (their Send, which may go past a vertical's share but not past the day's
  * number); without, the best scored first inside every share.
  */
-export async function enrolCandidates({ ids = null, settings = DEFAULTS, admin = null, query = cloudSqlQuery, brands = null, random = Math.random, now = new Date() } = {}) {
+export async function enrolCandidates({ ids = null, settings = DEFAULTS, admin = null, query = cloudSqlQuery, brands = null, random = Math.random, now = new Date(), until = Infinity } = {}) {
   const counts = await cellCounts();
   const target = settings.acquisition_target;
   const room = roomToday({ enrolledEver: counts.total, enrolledToday: counts.today, dailyMost: settings.acquisition_daily_new, target, now });
@@ -632,6 +634,8 @@ export async function enrolCandidates({ ids = null, settings = DEFAULTS, admin =
     return cache.get(k);
   });
   for (const c of people) {
+    // Out of time for this run: the rest wait for the next one, whole.
+    if (Date.now() > until) break;
     const res = await enrolOne({ ...c, decided_by: by }, { query, brands: read, random });
     out[res.enrolled ? "enrolled" : res.waiting ? "waiting" : "skipped"] += 1;
   }
@@ -656,7 +660,8 @@ export async function runPipeline({ now = new Date(), deps = {} } = {}) {
   const settings = await readSettings();
   if (!settings.acquisition_pipeline) return { off: true };
   const out = {};
-  const until = Date.now() + RUN_MS;
+  const started = Date.now();
+  const until = started + RUN_MS;
   const left = async () => Math.max(0, settings.acquisition_daily_credits - await spentToday(now));
   const counts = await cellCounts();
   // Stop looking once the target has been written to.
@@ -666,7 +671,7 @@ export async function runPipeline({ now = new Date(), deps = {} } = {}) {
   out.enrich = await enrichCandidates({ budget: await left(), now, lookup: deps.lookup, until: Date.now() + RUN_MS / 2 }).catch((e) => ({ error: e.message }));
   out.qualify = await qualifyCandidates({ ask: deps.ask, until, now }).catch((e) => ({ error: e.message }));
   if (settings.acquisition_auto_send) {
-    out.enrol = await enrolCandidates({ settings, query: deps.query, now }).catch((e) => ({ error: e.message }));
+    out.enrol = await enrolCandidates({ settings, query: deps.query, now, until: started + ENROL_BY_MS }).catch((e) => ({ error: e.message }));
   }
   out.credits_today = await spentToday(now);
   return out;
