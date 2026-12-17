@@ -23,6 +23,7 @@ const PAGES = [
   ["Help bot", "/ops/help-bot", "help bubble linkable help chatbot support questions unanswered usage cost"],
   ["Switches", "/ops/switches", "feature flag toggle turn off on kill disable enable"],
   ["Brands", "/gtm/brands"], ["Creators", "/gtm/creators"],
+  ["Creator outreach", "/gtm/creator-outreach", "ugc creators micro influencers automated outreach acquisition pitch emails pillar verticals"],
   ["Strategic partners", "/gtm/partners", "creator educators coaches community invite pitch pro partnership pillar"],
   ["Outreach", "/gtm/outreach", "emails sent automatically replies answers queue brand@ influencer@ dashboard monitor"],
   // "Replies" pointed at /ai/inbox — the retired system's inbox, holding one

@@ -443,9 +443,9 @@ export const costOf = (usage, price = PRICE) => {
     + (u.output_tokens || 0) / 1e6 * price.out;
 };
 
-export async function askJson(ask, system, content, schema) {
+export async function askJson(ask, system, content, schema, { model = QUALIFY_MODEL, price = PRICE } = {}) {
   const res = await ask({
-    model: QUALIFY_MODEL,
+    model,
     system: cachedSystem(system),
     maxTokens: 3000,
     temperature: null, // not accepted by this model
@@ -454,7 +454,7 @@ export async function askJson(ask, system, content, schema) {
   });
   let answer = null;
   try { answer = JSON.parse(res.text); } catch { /* the caller handles null */ }
-  return { answer, cost: costOf(res.usage) };
+  return { answer, cost: costOf(res.usage, price) };
 }
 
 /** Claude reads each enriched profile; the verdict is taken in code. */
