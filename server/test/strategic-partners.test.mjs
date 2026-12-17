@@ -130,6 +130,12 @@ test("the weights are the plan's and 80 qualifies, 90 goes first", () => {
   assert.equal(verdict(page, {}).total, 78);
   assert.equal(verdict(page, { platform: "web" }).total, 81);
   assert.equal(verdict(page, { platform: "web" }).qualified, true);
+  // On the web the bar is 70; a social profile still needs 80.
+  const fair = { ...good, audience: 75, authority: 70, alignment: 80, engagement: 50, distribution: 60 };
+  assert.equal(verdict(fair, { platform: "web" }).total, 73);
+  assert.equal(verdict(fair, { platform: "web" }).qualified, true);
+  assert.equal(verdict(fair, {}).qualified, false);
+  assert.equal(verdict({ ...fair, audience: 60 }, { platform: "web" }).qualified, false); // 67
   assert.equal(verdict({ ...good, segment: "none" }, {}).qualified, false);
   assert.equal(verdict({ ...good, topic: "Brand deals!" }, {}).qualified, false);
   assert.equal(verdict({ ...good, audience: 900 }, {}).qualified, false); // not a score
