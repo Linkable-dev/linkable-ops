@@ -7,6 +7,7 @@ import { adminUsersRoutes } from "./routes/admin-users.js";
 import { switchesRoutes } from "./routes/switches.js";
 import { strategicPartnersRoutes } from "./routes/strategic-partners.js";
 import { creatorAcquisitionRoutes } from "./routes/creator-acquisition.js";
+import { brandMatchingNumbersRoutes } from "./routes/brand-matching-numbers.js";
 import { helpBotRoutes } from "./routes/help-bot.js";
 import { authRoutes, requireOpsAdmin } from "./routes/auth.js";
 import { conversationsRoutes, conversationsWebhookRoutes } from "./routes/conversations.js";
@@ -108,6 +109,8 @@ app.use("/api/switches", dbTargetMiddleware, requireOpsAdmin, switchesRoutes());
 app.use("/api/strategic-partners", dbTargetMiddleware, requireOpsAdmin, strategicPartnersRoutes());
 // Automated creator outreach (pillar 2): creators found, scored and written to.
 app.use("/api/creator-acquisition", dbTargetMiddleware, requireOpsAdmin, creatorAcquisitionRoutes());
+// Brand matching numbers: the brief's KPIs, read from the main app. Read-only.
+app.use("/api/brand-matching-numbers", dbTargetMiddleware, requireOpsAdmin, brandMatchingNumbersRoutes());
 // Linkable Help, the main app's help bubble: usage, cost, unanswered questions.
 app.use("/api/help-bot", dbTargetMiddleware, requireOpsAdmin, helpBotRoutes());
 // Creator recruiting, watched from here now that the brand app does not show it.

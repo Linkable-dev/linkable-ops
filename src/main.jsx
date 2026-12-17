@@ -54,6 +54,7 @@ const TrialsPage = lazy(() => import("./pages/TrialsPage"));
 const SwitchesPage = lazy(() => import("./pages/SwitchesPage"));
 const StrategicPartnersPage = lazy(() => import("./pages/StrategicPartnersPage"));
 const CreatorAcquisitionPage = lazy(() => import("./pages/CreatorAcquisitionPage"));
+const BrandMatchingPage = lazy(() => import("./pages/BrandMatchingPage"));
 const HelpBotPage = lazy(() => import("./pages/HelpBotPage"));
 const HealthPage = lazy(() => import("./pages/HealthPage"));
 const BlogPage = lazy(() => import("./pages/blog/BlogPage"));
@@ -98,6 +99,7 @@ createRoot(document.getElementById("root")).render(
                     <Route path="/gtm/outreach" element={<OutreachPage />} />
                     <Route path="/gtm/partners" element={<StrategicPartnersPage />} />
                     <Route path="/gtm/creator-outreach" element={<CreatorAcquisitionPage />} />
+                    <Route path="/gtm/brand-matching" element={<BrandMatchingPage />} />
                     <Route element={<GtmSection tabs={BRAND_TABS} />}>
                       <Route path="/gtm/brands" element={<EmailPage />} />
                       <Route path="/ai/agents" element={<GtmAgentsPage />} />

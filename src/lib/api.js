@@ -200,6 +200,8 @@ export const api = {
   rejectCreatorAcquisitionCandidate: (id) =>
     request(`/creator-acquisition/candidates/${id}/reject`, { method: "POST", body: "{}" }),
   runCreatorAcquisition: () => request("/creator-acquisition/run", { method: "POST", body: "{}" }),
+  // Brand matching numbers: the brief's KPIs over the last 7, 30 or 90 days.
+  getBrandMatchingNumbers: (days = 30) => request(`/brand-matching-numbers?${new URLSearchParams({ days })}`),
   getPartnerPlacements: ({ limit = 10, offset = 0 } = {}) =>
     request(`/strategic-partners/placements?${new URLSearchParams({ limit, offset })}`),
   addPartnerPlacementPage: (email, url) =>

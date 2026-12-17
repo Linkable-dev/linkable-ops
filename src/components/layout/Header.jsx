@@ -37,6 +37,7 @@ function getPageInfo(pathname) {
   if (pathname.startsWith("/gtm/brands") || pathname.startsWith("/ai/prospecting")) {
     return { title: "Brands", subtitle: "Email" };
   }
+  if (pathname.startsWith("/gtm/brand-matching")) return { title: "Brand matching numbers", subtitle: "How brand matching is doing, against the brief" };
   if (pathname.startsWith("/gtm/creator-outreach")) return { title: "Creator outreach", subtitle: "Creators written to about Pitch, three emails over eight days" };
   if (pathname.startsWith("/gtm/partners")) return { title: "Strategic partners", subtitle: "People who teach creators, invited to Pitch Pro" };
   if (pathname.startsWith("/gtm/outreach")) return { title: "Outreach", subtitle: "Emails that send themselves, and what comes back" };
