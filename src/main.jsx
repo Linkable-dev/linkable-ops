@@ -24,6 +24,7 @@ const PitchReviewPage = lazy(() => import("./pages/pitch/PitchReviewPage"));
 const PitchPartnersPage = lazy(() => import("./pages/pitch/PitchPartnersPage"));
 const PitchSignalsPage = lazy(() => import("./pages/pitch/PitchSignalsPage"));
 const PitchBrandsPage = lazy(() => import("./pages/pitch/PitchBrandsPage"));
+const PitchDailyPage = lazy(() => import("./pages/pitch/PitchDailyPage"));
 const PitchProPage = lazy(() => import("./pages/pitch/PitchProPage"));
 const PitchSection = lazy(() => import("./components/pitch/PitchParts.jsx").then(m => ({ default: m.PitchSection })));
 const CostsPage = lazy(() => import("./pages/CostsPage"));
@@ -80,6 +81,7 @@ createRoot(document.getElementById("root")).render(
                     <Route path="/ops/autopilot" element={<AutopilotPage />} />
                     <Route element={<PitchSection />}>
                       <Route path="/ops/pitch" element={<PitchesPage />} />
+                      <Route path="/ops/pitch/daily" element={<PitchDailyPage />} />
                       <Route path="/ops/pitch/review" element={<PitchReviewPage />} />
                       <Route path="/ops/pitch/partners" element={<PitchPartnersPage />} />
                       <Route path="/ops/pitch/signals" element={<PitchSignalsPage />} />

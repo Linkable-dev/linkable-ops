@@ -6,6 +6,7 @@
 // admin opens Pitch with.
 export const PITCH_TABS = [
   { to: "/ops/pitch", label: "Pitches", match: (p) => p === "/ops/pitch" },
+  { to: "/ops/pitch/daily", label: "Daily", match: (p) => p.startsWith("/ops/pitch/daily") },
   { to: "/ops/pitch/review", label: "In review", match: (p) => p.startsWith("/ops/pitch/review") },
   { to: "/ops/pitch/partners", label: "Partners", match: (p) => p.startsWith("/ops/pitch/partners") },
   { to: "/ops/pitch/signals", label: "Signals", match: (p) => p.startsWith("/ops/pitch/signals") },

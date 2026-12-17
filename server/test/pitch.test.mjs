@@ -94,10 +94,37 @@ test("the summary counts sent pitches in the period and the paying rate", async 
   assert.equal(all.body.days, null);
 });
 
+test("daily pages through the days in the admin's time zone, bound as a parameter", async (t) => {
+  const seen = [];
+  const request = await serve(t, async (sql, params) => {
+    seen.push({ sql, params });
+    return /AS n/.test(sql) ? { rows: [{ n: 74 }] } : { rows: [{ day: "2026-12-17", sent: 56 }] };
+  });
+  const r = await request("/daily?limit=7&offset=14&tz=Europe/Rome");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.total, 74);
+  assert.equal(r.body.items[0].day, "2026-12-17");
+  assert.deepEqual(seen.find((q) => /generate_series/.test(q.sql)).params, ["Europe/Rome", 7, 14]);
+  seen.length = 0;
+  await request("/daily?tz=x';drop table pitches;--");
+  for (const q of seen) { assert.equal(q.params[0], "UTC"); assert.doesNotMatch(q.sql, /drop table/i); }
+});
+
+test("daily falls back to UTC for a time zone the database does not know", async (t) => {
+  const request = await serve(t, async (_sql, params) => {
+    if (params[0] !== "UTC") throw Object.assign(new Error("time zone not recognized"), { code: "22023" });
+    return { rows: [{ n: 1 }] };
+  });
+  const r = await request("/daily?tz=Nowhere/Land");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.tz, "UTC");
+});
+
 test("a database without Pitch says so instead of failing", async (t) => {
   const request = await serve(t, async () => { throw Object.assign(new Error("missing"), { code: "42P01" }); });
   assert.deepEqual((await request("/summary")).body, { available: false });
   assert.deepEqual((await request("/pitches")).body, { available: false, view: "sent", items: [], total: 0 });
+  assert.deepEqual((await request("/daily")).body, { available: false, items: [], total: 0 });
   assert.deepEqual((await request("/creators")).body, { available: false, view: "all", items: [], total: 0 });
   const w = await request(`/creators/${ID}`, "PATCH", { weekly: true });
   assert.equal(w.status, 409);
