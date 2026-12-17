@@ -265,6 +265,22 @@ const CONTACT_PATHS = ["", "/contact", "/about"];
 const ADDRESS_PER_RUN = 4;
 const VERIFY_MS = 20_000;
 
+/** Whether an address is on the person's own site's domain
+ *  ("ada@ada.com" for ada.com or learn.ada.com). Pure. */
+export function ownDomain(email, website) {
+  let host;
+  try { host = new URL(String(website || "")).hostname.toLowerCase().replace(/^www\./, ""); } catch { return false; }
+  const domain = String(email || "").toLowerCase().split("@")[1] || "";
+  return Boolean(domain) && (host === domain || host.endsWith(`.${domain}`));
+}
+
+/** An address we write to: one the checker confirms, or one the person
+ *  publishes on their own domain whose mail server accepts everything, so
+ *  the checker cannot tell (Luca, 17 Dec 2026). Pure. */
+export function addressAccepted(verdict, email, website) {
+  return verdict === "valid" || (verdict === "accept_all" && ownDomain(email, website));
+}
+
 /** The checker's verdict, or "timeout" when it takes too long to wait for. */
 async function inTime(verify, email) {
   let timer;
@@ -295,7 +311,8 @@ export async function addressWebCandidates({ read, verify = hunterVerify, limit 
   const out = { looked: 0, kept: 0 };
   for (const row of data || []) {
     if (Date.now() > until) break;
-    const email = await publishedEmail(row.links?.[0] || row.source_url, read ? { read } : {});
+    const website = row.links?.[0] || row.source_url;
+    const email = await publishedEmail(website, read ? { read } : {});
     out.looked += 1;
     const at = new Date().toISOString();
     if (!email) {
@@ -307,7 +324,7 @@ export async function addressWebCandidates({ read, verify = hunterVerify, limit 
     if (verdict === "stop") { out.stopped = "the address checker"; out.looked -= 1; break; }
     // Too slow to wait for inside this run: they stay, and go to the back.
     if (verdict === "timeout") { await patch(row.id, { email }); out.looked -= 1; out.waiting = (out.waiting || 0) + 1; continue; }
-    const valid = verdict === "valid";
+    const valid = addressAccepted(verdict, email, website);
     if (valid) out.kept += 1;
     await patch(row.id, {
       status: valid ? "enriched" : "no_email", email, email_status: verdict,
