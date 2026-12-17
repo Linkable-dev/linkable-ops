@@ -309,6 +309,9 @@ export async function enrichCandidates({ budget, lookup = enrichProfile, limit =
 export const WEIGHTS = { audience: 35, authority: 25, alignment: 20, engagement: 10, distribution: 10 };
 export const PLATFORM_NAMES = { instagram: "Instagram", tiktok: "TikTok", youtube: "YouTube", web: "the web" };
 export const QUALIFY_AT = 80;
+// A page on the web shows little about its audience's size, so good fits land
+// just under the plan's 80: for those the bar is 70 (Luca, 17 Dec 2026).
+export const QUALIFY_AT_WEB = 70;
 export const PRIORITY_AT = 90;
 
 const QUALIFY_RULES = `You help Linkable choose who to invite as a creator partner. Linkable's tool Pitch helps creators find brands, reach the decision-maker there and send personalised pitches. We are looking for people whose audience is OTHER content creators and who already teach them how to earn from brands: creator educators, creator and influencer coaches, owners of creator communities, people who make content about the creator economy, and people who sell creator courses or resources. A person who is only a creator themselves, a brand, an agency selling to brands, or a business coach for non-creators is not who we want.
@@ -396,9 +399,10 @@ export function verdict(out, profile = {}) {
   // social following; everyone else needs the plan's 1% engagement.
   const social = segment && segment !== "community" && segment !== "course";
   const rate = Number(profile.engagement);
+  const bar = profile.platform === "web" ? QUALIFY_AT_WEB : QUALIFY_AT;
   let why = "";
   if (!segment) why = "They do not teach or lead other creators.";
-  else if (total < QUALIFY_AT) why = `Scored ${total} of 100, under ${QUALIFY_AT}.`;
+  else if (total < bar) why = `Scored ${total} of 100, under ${bar}.`;
   else if (social && Number.isFinite(rate) && rate > 0 && rate < MIN_ENGAGEMENT) why = `Engagement is under ${MIN_ENGAGEMENT}%.`;
   else if (topicProblem(out.topic)) why = `No usable topic for the first email: ${topicProblem(out.topic)}.`;
   return { qualified: !why, priority: !why && total >= PRIORITY_AT, scores, total, segment, why };
