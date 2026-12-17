@@ -28,7 +28,7 @@ const PAGE = 10;
 
 const HELP = [
   ["Who", "People who teach, coach or lead other creators, in the UK and the US: 500 in all, half in each country, in five kinds (educators 150, coaches 100, community owners 100, creator economy content 100, courses and resources 50)."],
-  ["Where they are found", "Instagram, TikTok and YouTube in turn, with the plan’s keywords. With “Search the web too” on, four times a day Claude also searches the web for creator communities, courses, newsletters and coaches; we then read their own site for a published address and have it checked. An address on their own domain is kept even when the checker cannot tell; otherwise no published, valid address: left out."],
+  ["Where they are found", "On the web: through the working day Claude searches for creator communities, courses, newsletters, coaches and podcasts; we then read their own site for a published address and have it checked. An address on their own domain is kept even when the checker cannot tell; with no address on the site, a named person is tried at firstname@ their domain and kept only if the checker confirms it. Instagram, TikTok and YouTube are searched with the plan’s keywords only while that switch is on."],
   ["Find and qualify", "Every hour of the working day: one search with the plan’s keywords, then each new profile is read and scored out of 100 (audience 35, authority 25, fit with pitching 20, engagement 10, reach 10). 80 or more qualifies; 90 or more goes first. A community, course or newsletter found on the web has no engagement to score and shows little about its audience, so it is scored on the other four and qualifies from 70. This spends provider credits, up to the daily number."],
   ["To write to", "Qualified people wait here, best score first, until you press Send or until “Write to them automatically” is on."],
   ["The weeks", "50 new people in week 1, then 75, 100, 125 and 150. A week that falls short is caught up later. What is left for the week is shared over its remaining working days."],
@@ -360,8 +360,14 @@ export default function StrategicPartnersPage() {
       partner_web_research: {
         title: on ? "Search the web for partners too?" : "Stop searching the web?",
         body: on
-          ? "Once a working day Claude searches the web for one kind of person in one country: about 20 cents a day. We read their site ourselves for an address. Nobody is written to by this switch."
+          ? "Through the working day Claude searches the web, each time for one kind of person in one country, while fewer than 40 people wait to be read: up to 16 looks a day at about 30 cents each. We read their site ourselves for an address. Nobody is written to by this switch."
           : "No more web searches. The people already found stay here.",
+      },
+      partner_social_search: {
+        title: on ? "Search Instagram, TikTok and YouTube too?" : "Stop searching Instagram, TikTok and YouTube?",
+        body: on
+          ? `Every hour the provider is searched with the plan’s keywords and each new profile is read. It spends provider credits, up to ${data.settings.partner_daily_credits} a day. On its first day this search found nobody who teaches creators.`
+          : "No more provider searches and no more credits spent. People found on the web are still read and scored.",
       },
       partner_auto_send: {
         title: on ? "Write to qualified people automatically?" : "Stop writing automatically?",
@@ -476,15 +482,20 @@ export default function StrategicPartnersPage() {
 
           <Card style={{ padding: "6px 20px", marginBottom: 16 }}>
             <SettingRow title="Find and qualify partners"
-                        about={`Searches, reads and scores new people every hour of the working day. Spends provider credits: ${Number(data.credits_today || 0).toFixed(2)} of ${s.partner_daily_credits} used today.`}>
+                        about="Reads and scores the people found, every hour of the working day. Off: nothing is scored and nobody new is written to.">
               <Btn size="sm" variant="secondary" onClick={runNow} loading={busy === "run"} disabled={!s.partner_pipeline || (!!busy && busy !== "run")}>Run now</Btn>
               <Toggle checked={s.partner_pipeline} disabled={saving === "partner_pipeline"} onChange={(on) => flip("partner_pipeline", on)}
                       label={`Find and qualify partners: ${s.partner_pipeline ? "on" : "off"}`} />
             </SettingRow>
             <SettingRow title="Search the web too"
-                        about="Once a working day, Claude searches the web for creator communities, courses, newsletters and coaches. About 20 cents a day. Needs “Find and qualify partners” on for them to be scored.">
+                        about="Where partners are found. Through the working day Claude searches the web for creator communities, courses, newsletters, coaches and podcasts: up to 16 looks a day, about 30 cents each. Needs “Find and qualify partners” on for them to be scored.">
               <Toggle checked={!!s.partner_web_research} disabled={saving === "partner_web_research"} onChange={(on) => flip("partner_web_research", on)}
                       label={`Search the web too: ${s.partner_web_research ? "on" : "off"}`} />
+            </SettingRow>
+            <SettingRow title="Search Instagram, TikTok and YouTube"
+                        about={`The provider’s search with the plan’s keywords. Spends provider credits: ${Number(data.credits_today || 0).toFixed(2)} of ${s.partner_daily_credits} used today. Off since 17 December: it found nobody who teaches creators.`}>
+              <Toggle checked={!!s.partner_social_search} disabled={saving === "partner_social_search"} onChange={(on) => flip("partner_social_search", on)}
+                      label={`Search Instagram, TikTok and YouTube: ${s.partner_social_search ? "on" : "off"}`} />
             </SettingRow>
             <SettingRow title="Write to them automatically"
                         about="Qualified people get the first email without waiting for your Send. Off: each one waits for you below.">

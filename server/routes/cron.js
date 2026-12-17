@@ -236,14 +236,22 @@ export function cronRoutes() {
     const started = Date.now();
     const out = {};
     const part = (fn) => fn().catch((e) => ({ error: String(e.message).slice(0, 200) }));
-    out.web = await part(() => researchWeb());
-    if (!out.web.off && !out.web.skipped) return res.json(out);
     // Each part stops starting new work at its time, so the slowest last
     // item (three page reads and an address check) still ends inside a minute.
     out.placements = await part(() => checkPlacements({ until: started + 10_000 }));
     out.feedback = await part(() => sortPartnerFeedback({ until: started + 16_000 }));
     out.addresses = await part(() => addressWebCandidates({ until: started + 20_000 }));
     res.json(out);
+  });
+
+  // Web research in a slot of its own: one look takes most of a minute.
+  router.get("/partner-research", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      res.json(await researchWeb());
+    } catch (e) {
+      res.status(500).json({ error: String(e.message).slice(0, 200) });
+    }
   });
 
   // The addresses of the people web research found, in a slot of their own:

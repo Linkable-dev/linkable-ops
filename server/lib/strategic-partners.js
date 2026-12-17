@@ -68,6 +68,9 @@ export const DEFAULTS = {
   partner_auto_send: false,
   // Web research for communities, courses and newsletters (lib/partner-web.js).
   partner_web_research: false,
+  // The provider's search of Instagram, TikTok and YouTube. Off by default:
+  // on its first day it found nobody who teaches creators (0 of 23 read).
+  partner_social_search: false,
   partner_daily_credits: 8,
   partner_daily_new: 30,
 };
@@ -866,8 +869,10 @@ export async function runPipeline({ now = new Date(), deps = {} } = {}) {
   // Stop looking once the plan's 500 have been written to.
   const full = counts.ever >= GOALS.reached;
   if (!full) {
-    out.find = await findCandidates({ budget: await left(), now, search: deps.search }).catch((e) => ({ error: e.message }));
-    out.enrich = await enrichCandidates({ budget: await left(), now, lookup: deps.lookup, until: Date.now() + RUN_MS / 3 }).catch((e) => ({ error: e.message }));
+    if (settings.partner_social_search) {
+      out.find = await findCandidates({ budget: await left(), now, search: deps.search }).catch((e) => ({ error: e.message }));
+      out.enrich = await enrichCandidates({ budget: await left(), now, lookup: deps.lookup, until: Date.now() + RUN_MS / 3 }).catch((e) => ({ error: e.message }));
+    }
     out.qualify = await qualifyCandidates({ ask: deps.ask, until }).catch((e) => ({ error: e.message }));
   } else {
     out.full = true;
