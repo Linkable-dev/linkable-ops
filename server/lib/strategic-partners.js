@@ -437,10 +437,10 @@ function profileText(row) {
   ].join("\n");
 }
 
-export const costOf = (usage) => {
+export const costOf = (usage, price = PRICE) => {
   const u = usage || {};
-  return ((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1) / 1e6 * PRICE.in
-    + (u.output_tokens || 0) / 1e6 * PRICE.out;
+  return ((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * 0.1) / 1e6 * price.in
+    + (u.output_tokens || 0) / 1e6 * price.out;
 };
 
 export async function askJson(ask, system, content, schema) {

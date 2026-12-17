@@ -360,7 +360,7 @@ export default function StrategicPartnersPage() {
       partner_web_research: {
         title: on ? "Search the web for partners too?" : "Stop searching the web?",
         body: on
-          ? "Through the working day Claude searches the web, each time for one kind of person in one country, while fewer than 40 people wait to be read: up to 28 looks a day at about 30 cents each. We read their site ourselves for an address. Nobody is written to by this switch."
+          ? "Through the working day Claude searches the web, each time for one kind of person in one country, while fewer than 40 people wait to be read: up to 28 looks a day at about 4 cents each. We read their site ourselves for an address. Nobody is written to by this switch."
           : "No more web searches. The people already found stay here.",
       },
       partner_social_search: {
@@ -488,7 +488,7 @@ export default function StrategicPartnersPage() {
                       label={`Find and qualify partners: ${s.partner_pipeline ? "on" : "off"}`} />
             </SettingRow>
             <SettingRow title="Search the web too"
-                        about="Where partners are found. Through the working day Claude searches the web for creator communities, courses, newsletters, coaches and podcasts: up to 28 looks a day, about 30 cents each. Needs “Find and qualify partners” on for them to be scored.">
+                        about="Where partners are found. Through the working day Claude searches the web for creator communities, courses, newsletters, coaches and podcasts: up to 28 looks a day, about 4 cents each. Needs “Find and qualify partners” on for them to be scored.">
               <Toggle checked={!!s.partner_web_research} disabled={saving === "partner_web_research"} onChange={(on) => flip("partner_web_research", on)}
                       label={`Search the web too: ${s.partner_web_research ? "on" : "off"}`} />
             </SettingRow>
