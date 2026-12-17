@@ -240,3 +240,26 @@ test("a published own-domain address is kept when the checker cannot tell", asyn
   assert.equal(addressAccepted("accept_all", "ada@notexample.com", "https://example.com/"), false);
   assert.equal(addressAccepted("invalid", "ada@example.com", "https://example.com/"), false);
 });
+
+test("an address is looked for on the pages a site links to as contact or about", async () => {
+  const { contactLinks, shieldedEmail, publishedEmail: find } = await import("../lib/partner-web.js");
+  const home = `<a href="/shop">Shop</a> <a href="/emailme/">Get in touch</a> <a href="https://adateaches.co.uk/about-ada">About</a>
+    <a href="https://other.example.org/contact">Contact</a> <a href="/media-kit.pdf">Press</a> <a href="/x"><span>Work with me</span></a>`;
+  assert.deepEqual(contactLinks(home, "https://www.adateaches.co.uk/"), [
+    "https://www.adateaches.co.uk/emailme/", "https://www.adateaches.co.uk/x", "https://adateaches.co.uk/about-ada",
+  ]);
+  const seen = [];
+  const pages = { "https://adateaches.co.uk/": home, "https://adateaches.co.uk/emailme/": "ada&#x40;adateaches.co.uk" };
+  const read = async (u) => { seen.push(u); return pages[u] || ""; };
+  assert.equal(await find("https://adateaches.co.uk/", { read, also: "https://adateaches.co.uk/course" }), "ada@adateaches.co.uk");
+  assert.deepEqual(seen, ["https://adateaches.co.uk/", "https://adateaches.co.uk/course", "https://adateaches.co.uk/emailme/"]);
+  // Never more than seven pages for one person.
+  let n = 0;
+  await find("https://adateaches.co.uk/", { read: async () => { n += 1; return `<a href="/contact-${n}">Contact</a>`; } });
+  assert.ok(n <= 7, String(n));
+  // Cloudflare's hidden addresses are read.
+  const hex = "12" + [..."a@b.co"].map((c) => (c.charCodeAt(0) ^ 0x12).toString(16).padStart(2, "0")).join("");
+  assert.equal(shieldedEmail(hex), "a@b.co");
+  assert.equal(shieldedEmail("zz"), "");
+  assert.deepEqual(emailsIn(`<a class="__cf_email__" data-cfemail="${hex}">[email&#160;protected]</a>`), ["a@b.co"]);
+});
