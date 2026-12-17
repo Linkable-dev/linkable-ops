@@ -350,16 +350,16 @@ export const PRIORITY_AT = 85;
 
 const QUALIFY_RULES = `You help Linkable choose which content creators to write to. Linkable's tool Pitch helps creators find brands, reach the decision-maker there and send personalised pitches to win paid partnerships. We are looking for independent UGC creators, micro-influencers and content creators who already treat content as a business and are likely to pitch brands themselves. A brand, a shop, an agency, a talent manager, a meme or repost page, a personal account with no commercial side, or someone who teaches other creators for a living is not who we want.
 
-You are given one profile from Instagram or TikTok: name, bio, the platform's category, followers, engagement rate, links and the date of the last post. Judge only from what is written there. Do not assume anything the profile does not show.
+You are given one profile from Instagram or TikTok: name, bio, the platform's category, followers, engagement rate, links, how long ago they last posted, and what the search that found them was looking for. Judge only from what is there. A bio is a few lines: it rarely lists clients or shows the work itself, so when the profile is silent on something, score it in the middle as told below instead of low. Score low only for what the profile shows against them.
 
 Score each from 0 to 100:
-- content: how original and commercially usable their content looks from the profile: a clear niche, a described style or format, a portfolio, product-led content. A vague or empty profile scores low.
-- experience: evidence of earlier brand work: named brands, "as seen with", sponsored or gifted work, a UGC portfolio with clients, an ambassador role.
-- intent: signs they want paid brand work now: a UGC portfolio or media kit link, a business email in the bio, "collabs", "PR friendly", "open to partnerships", stated availability or rates.
-- engagement: authentic, relevant interaction with their audience, from the engagement rate given and the size of the following. For a UGC creator who sells content rather than reach, do not mark a small or quiet following down: give 60 unless something looks wrong.
-- consistency: how regularly and recently they post, from the date of the last post and what the profile says.
+- content: how original and commercially usable their content is likely to be. A creator who names a clear niche and describes what they make (a UGC creator in beauty, product demos, recipes) scores 75 or more; with a portfolio or a described style, 85 or more. When the bio itself names no niche (you only know their subject from the search), score 60. A vague or empty profile scores 50 or less.
+- experience: evidence of earlier brand work. A named brand, an "as seen with" line, a management or agency contact, a UGC portfolio, an ambassador role or a brand's discount code scores 80 or more. Someone who presents as a working UGC creator or takes business enquiries, with no client named, scores 65: that is the usual case. Score under 50 only when the profile shows a beginner or a hobby account.
+- intent: signs they want paid brand work now: "UGC creator", a portfolio or media kit link, a business email in the bio, "collabs", "PR friendly", "open to partnerships", rates. Two or more of these score 85 or more; one scores 70. When their main business is plainly something else (selling courses or lessons, a salon, a shop, a service), score 45 whatever else the bio says.
+- engagement: authentic, relevant interaction with their audience, from the engagement rate and the size of the following. For a UGC creator, who sells content rather than reach, give 65 whatever the rate, unless the following looks bought (over 20,000 followers with a rate under 0.2%), which scores 15. For an influencer: under 1% scores 40, 1% to 3% scores 65, above 3% scores 80 or more.
+- consistency: how regularly and recently they post. A post in the last 7 days scores 85, in the last 30 days 70, older 40, unknown 60.
 
-vertical: the one their content fits best: "beauty" (beauty and skincare), "wellness" (health and wellness), "fashion" (fashion and accessories), "fitness" (fitness and sports), "food" (food and drink), "home" (home and living), "pets", "baby" (baby and parenting). Use "none" when none of these is plainly their main subject.
+vertical: the one their content fits best: "beauty" (beauty and skincare), "wellness" (health and wellness), "fashion" (fashion and accessories), "fitness" (fitness and sports), "food" (food and drink), "home" (home and living), "pets", "baby" (baby and parenting). When the bio names several, take the first that is one of these. When the bio names none, take the one the search was looking for, because their posts are about it. Use "none" only when the profile shows their subject is something else.
 
 creator_type: "ugc" (makes content for brands to use, whatever their following), "influencer" (posts to their own audience), "creator" (a content creator who is neither plainly).
 
@@ -405,7 +405,16 @@ export function verdict(out, profile = {}) {
   return { qualified: !why, priority: !why && total >= PRIORITY_AT, scores, total, vertical, type, why };
 }
 
-function profileText(row) {
+/** "3 days ago", from the date of the last post. Pure. */
+export function lastPostWords(lastPostAt, now = new Date()) {
+  if (!lastPostAt) return "unknown";
+  const days = Math.floor((new Date(now).getTime() - new Date(lastPostAt).getTime()) / 86400000);
+  if (!Number.isFinite(days)) return "unknown";
+  return days <= 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
+}
+
+function profileText(row, now = new Date()) {
+  const sought = VERTICALS[row.sought];
   return [
     `Found on: ${row.platform === "tiktok" ? "TikTok" : "Instagram"}`,
     `Handle: @${row.handle}`,
@@ -414,7 +423,8 @@ function profileText(row) {
     `Category: ${row.category || "(none)"}`,
     `Followers: ${row.followers || "unknown"}`,
     `Engagement rate: ${row.engagement != null ? `${row.engagement}%` : "unknown"}`,
-    `Last post: ${row.last_post_at ? String(row.last_post_at).slice(0, 10) : "unknown"}`,
+    `Last post: ${lastPostWords(row.last_post_at, now)}`,
+    `Found by a search for: "${row.search || ""}" in the bio and posts about ${sought ? sought.words.join(", ") : "(unknown)"}`,
     `Links: ${(row.links || []).join(", ") || "(none)"}`,
     `Bio:\n${row.biography || "(empty)"}`,
   ].join("\n");
@@ -430,7 +440,7 @@ export async function qualifyCandidates({ ask = claudeMessage, limit = QUALIFY_P
     if (Date.now() > until) break;
     let got;
     try {
-      got = await askJson(ask, QUALIFY_RULES, profileText(row), QUALIFY_SCHEMA, { model: SCORE_MODEL, price: SCORE_PRICE });
+      got = await askJson(ask, QUALIFY_RULES, profileText(row, now), QUALIFY_SCHEMA, { model: SCORE_MODEL, price: SCORE_PRICE });
     } catch (err) {
       out.error = String(err.message).slice(0, 160);
       break; // the key or the service: the next run tries again
