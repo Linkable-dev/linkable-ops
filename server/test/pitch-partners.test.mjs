@@ -131,7 +131,7 @@ test("payouts, removals and blocked earnings: the new decisions and fields", asy
   assert.equal(row.payout_review_amount, "£2,509.50");
   assert.equal(row.payout_review_currency, "GBP");
   assert.equal(row.payout_review_minor, 250950);
-  assert.deepEqual(PARTNER_QUEUES.map((q) => q.value), ["applications", "videos", "payouts", "approved", "rejected", "removed"]);
+  assert.deepEqual(PARTNER_QUEUES.map((q) => q.value), ["applications", "videos", "payouts", "approved", "strategic", "rejected", "removed"]);
 });
 
 test("Approve payout passes the currency and amount the card showed", async (t) => {

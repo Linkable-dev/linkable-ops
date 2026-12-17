@@ -32,6 +32,7 @@ import { sendDue as sendDirectOutreach, trackOutcomes, claimRound } from "../lib
 import { findFounders, moveToFounders, founderHolds } from "../lib/founder-address.js";
 import { collectNames, submitNames } from "../lib/founder-names.js";
 import { answerPending } from "../lib/outreach-answers.js";
+import { runPipeline as runStrategicPartners, holds as partnerHolds } from "../lib/strategic-partners.js";
 
 // Decides whether a campaign's per-campaign schedule says "fire now". Returns
 // null if not due, or { cap } for the per-invocation cap when due.
@@ -209,6 +210,19 @@ export function cronRoutes() {
     }
   });
 
+  // Strategic partners (lib/strategic-partners.js): find, read and judge the
+  // next few people, and hand over the qualified ones when that is on. Does
+  // nothing while the team's switch `partner_pipeline` is off.
+  router.get("/strategic-partners", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      res.json(await runStrategicPartners());
+    } catch (err) {
+      console.error("/cron/strategic-partners error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
   // Our own sender (lib/direct-outreach.js): the next step for everyone in
   // prospector_outbox who is due one. Several times a working day, so a day's
   // emails are spread out rather than sent in one burst. ?dry=1 lists what
@@ -231,8 +245,10 @@ export function cronRoutes() {
         founders = await moveToFounders({ dryRun }).catch((e) => ({ error: e.message }));
         hold = await founderHolds().catch(() => new Set());
       }
+      // Strategic partners whose next email has no brands written yet wait.
+      const wait = mine && !paused ? await partnerHolds().catch(() => new Set()) : new Set();
       const result = mine
-        ? await sendDirectOutreach({ dryRun, paused, hold, limit: Math.min(parseInt(req.query.limit) || 40, 40) })
+        ? await sendDirectOutreach({ dryRun, paused, hold, wait, limit: Math.min(parseInt(req.query.limit) || 40, 40) })
         : { due: 0, sent: 0, already_ran: true };
       if (founders) result.founders = founders;
       // Who joined Linkable since we wrote to them. A read of the product

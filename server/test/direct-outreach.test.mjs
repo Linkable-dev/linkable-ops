@@ -291,7 +291,8 @@ test("a person in Italy or Spain gets every step in their language, on the same 
     for (const [key, english] of Object.entries(SEQUENCES)) {
       // The names email is an English-only test (outreach-names.js): an
       // Italian or Spanish brand never gets it.
-      if (key === "brand_names" || key === "brand_matches") continue;
+      // Strategic partners are in the UK and the US only.
+      if (key === "brand_names" || key === "brand_matches" || key === "creator_partner") continue;
       const local = LOCAL_SEQUENCES[lang][key];
       assert.equal(local.audience, english.audience, `${lang} ${key}`);
       assert.deepEqual(local.steps.map((x) => x.afterDays), english.steps.map((x) => x.afterDays), `${lang} ${key} days`);
