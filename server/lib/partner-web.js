@@ -141,6 +141,9 @@ export const WEB_TOPICS = [
 ];
 const WEB_PEOPLE = 6;
 const WEB_SEARCHES = 4;
+// The web is where these people are found (Luca, 17 Dec 2026): four looks a
+// day, each a different kind of person or country, about a dollar in all.
+export const WEB_RUNS_A_DAY = 4;
 
 export function nextWebSearch(state = {}) {
   let best = null;
@@ -200,7 +203,7 @@ export function peopleIn(text) {
 const day = (now = new Date()) => new Date(now).toISOString().slice(0, 10);
 
 /**
- * One web search for one kind of person in one country, at most once a day
+ * One web search for one kind of person in one country, WEB_RUNS_A_DAY times a day at most
  * and only while the team's switch is on. The people it names are kept as
  * "found"; nobody is written to from here.
  */
@@ -209,14 +212,15 @@ export async function researchWeb({ ask = claudeMessage, now = new Date(), force
   if (!settings.partner_web_research) return { off: true };
   const value = await kept("partner_web_state");
   const state = value && typeof value === "object" ? value : {};
-  if (!force && state.day === day(now)) return { skipped: "already looked today" };
+  const today = state.day === day(now) ? Number(state.count) || 1 : 0;
+  if (!force && today >= WEB_RUNS_A_DAY) return { skipped: "already looked today" };
   const pick = nextWebSearch(state.runs || {});
 
   const { data: knownRows } = await supabase.from(TABLE).select("handle").eq("platform", "web").limit(2000);
   const known = (knownRows || []).map((r) => r.handle);
   // The day is taken before the search: a run that is cut short must not be
   // paid for again an hour later.
-  await keep("partner_web_state", { ...state, day: day(now), runs: { ...(state.runs || {}), [pick.key]: pick.runs + 1 } });
+  await keep("partner_web_state", { ...state, day: day(now), count: today + 1, runs: { ...(state.runs || {}), [pick.key]: pick.runs + 1 } });
 
   const res = await ask({
     model: QUALIFY_MODEL,

@@ -79,13 +79,26 @@ export const QUALIFY_MODEL = "claude-opus-5-5";
 const PRICE = { in: 4, out: 20 };
 
 // The plan's search keywords: the high priority ones run twice as often.
+// Each of the plan's keywords, with the words such a person writes in their
+// own bio. The search asks for those words in the bio: the provider's "niche"
+// search returned ordinary creators for these phrases (17 Dec 2026: none of
+// the first ten read taught anybody).
 export const SEARCHES = [
-  ["Creator educator", "high"], ["Creator coach", "high"], ["Influencer coach", "high"], ["UGC educator", "high"],
-  ["Creator community", "high"], ["Creator monetisation", "high"], ["How to pitch brands", "high"],
-  ["Brand contacts for creators", "high"], ["How to get brand deals", "high"], ["Creator mentorship", "high"],
-  ["Creator course", "medium"], ["Creator newsletter", "medium"], ["Influencer marketing education", "medium"],
-  ["Creator resources", "medium"],
-].map(([text, priority]) => ({ text, priority }));
+  ["Creator educator", "high", ["creator educator", "creator education", "teaching creators", "helping creators"]],
+  ["Creator coach", "high", ["creator coach", "coach for creators", "content creator coach", "coaching creators"]],
+  ["Influencer coach", "high", ["influencer coach", "influencer coaching", "influencer mentor"]],
+  ["UGC educator", "high", ["ugc coach", "ugc educator", "ugc mentor", "teaching ugc"]],
+  ["Creator community", "high", ["creator community", "ugc community", "community for creators", "influencer community"]],
+  ["Creator monetisation", "high", ["creator monetisation", "creator monetization", "monetise your content", "monetize your content"]],
+  ["How to pitch brands", "high", ["pitch brands", "pitching brands", "pitch to brands", "brand pitching"]],
+  ["Brand contacts for creators", "high", ["brand contacts", "land brand deals", "brand deals for creators"]],
+  ["How to get brand deals", "high", ["get brand deals", "brand deal coach", "landing brand deals", "paid brand deals"]],
+  ["Creator mentorship", "high", ["creator mentor", "creator mentorship", "mentoring creators"]],
+  ["Creator course", "medium", ["creator course", "ugc course", "influencer course", "course for creators"]],
+  ["Creator newsletter", "medium", ["creator newsletter", "newsletter for creators", "creator economy"]],
+  ["Influencer marketing education", "medium", ["influencer marketing educator", "influencer education", "influencer marketing tips"]],
+  ["Creator resources", "medium", ["creator resources", "resources for creators", "templates for creators", "media kit templates"]],
+].map(([text, priority, bio]) => ({ text, priority, bio }));
 const SEARCH_SIZE = 50;
 // The plan's guideline: 1,000 to 100,000 followers, at least 1% engagement.
 const FOLLOWERS = { min: 1000, max: 100000 };
@@ -178,7 +191,7 @@ export function nextSearch(state = {}) {
         // A tie goes to the platform searched least so far, so the rounds
         // take each platform in turn.
         const weight = (s.priority === "high" ? runs : runs * 2 + 1) + platformRuns(state, platform) / 1000;
-        if (!best || weight < best.weight) best = { key, text: s.text, country, platform, runs, weight };
+        if (!best || weight < best.weight) best = { key, text: s.text, bio: s.bio, country, platform, runs, weight };
       }
     }
   });
@@ -215,7 +228,7 @@ export async function findCandidates({ budget, search = discover, now = new Date
   const known = await allHandles(pick.platform);
   const found = await search({
     platform: pick.platform,
-    ai_search: pick.text, locations: [COUNTRIES[pick.country]],
+    bio_keywords: pick.bio, locations: [COUNTRIES[pick.country]],
     followers_min: FOLLOWERS.min, followers_max: FOLLOWERS.max, engagement_min: MIN_ENGAGEMENT,
     // The provider's shortest window; the 30 days are checked on the profile.
     last_post: "90", has_email: true, exclude_handles: known,
@@ -374,7 +387,10 @@ const points = (n) => (Number.isInteger(n) && n >= 0 && n <= 100 ? n : 0);
  *  cut-off, applied here. Pure. */
 export function verdict(out, profile = {}) {
   const scores = Object.fromEntries(Object.keys(WEIGHTS).map((k) => [k, points(out[k])]));
-  const total = Math.round(Object.entries(WEIGHTS).reduce((sum, [k, w]) => sum + scores[k] * w, 0) / 100);
+  // A page on the web has no engagement rate to judge: its share is left out
+  // and the other four make up the hundred.
+  const counted = Object.entries(WEIGHTS).filter(([k]) => !(profile.platform === "web" && k === "engagement"));
+  const total = Math.round(counted.reduce((sum, [k, w]) => sum + scores[k] * w, 0) / counted.reduce((sum, [, w]) => sum + w, 0));
   const segment = out.segment in SEGMENTS ? out.segment : "";
   // Community owners and course providers count with a small or quiet
   // social following; everyone else needs the plan's 1% engagement.

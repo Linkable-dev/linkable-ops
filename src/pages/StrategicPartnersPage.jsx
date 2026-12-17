@@ -28,7 +28,7 @@ const PAGE = 10;
 
 const HELP = [
   ["Who", "People who teach, coach or lead other creators, in the UK and the US: 500 in all, half in each country, in five kinds (educators 150, coaches 100, community owners 100, creator economy content 100, courses and resources 50)."],
-  ["Where they are found", "Instagram, TikTok and YouTube in turn, with the plan’s keywords. With “Search the web too” on, once a day Claude also searches the web for creator communities, courses, newsletters and coaches; we then read their own site for a published address and have it checked. No published, valid address: left out."],
+  ["Where they are found", "Instagram, TikTok and YouTube in turn, with the plan’s keywords. With “Search the web too” on, four times a day Claude also searches the web for creator communities, courses, newsletters and coaches; we then read their own site for a published address and have it checked. An address on their own domain is kept even when the checker cannot tell; otherwise no published, valid address: left out."],
   ["Find and qualify", "Every hour of the working day: one search with the plan’s keywords, then each new profile is read and scored out of 100 (audience 35, authority 25, fit with pitching 20, engagement 10, reach 10). 80 or more qualifies; 90 or more goes first. This spends provider credits, up to the daily number."],
   ["To write to", "Qualified people wait here, best score first, until you press Send or until “Write to them automatically” is on."],
   ["The weeks", "50 new people in week 1, then 75, 100, 125 and 150. A week that falls short is caught up later. What is left for the week is shared over its remaining working days."],
