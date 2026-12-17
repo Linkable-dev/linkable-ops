@@ -178,6 +178,19 @@ export const api = {
   deleteMetric: (id) => request(`/insights/metrics/${id}`, { method: "DELETE" }),
   getBrand360: (userId) => request(`/insights/brand/${userId}`),
   // Brand health: score per brand, plus the churn radar and trial ranking.
+  // Strategic partners: creator educators invited to three months of Pitch Pro.
+  getStrategicPartners: () => request("/strategic-partners"),
+  getStrategicPartnerCandidates: ({ view = "qualified", limit = 10, offset = 0 } = {}) =>
+    request(`/strategic-partners/candidates?${new URLSearchParams({ view, limit, offset })}`),
+  saveStrategicPartnerSetting: (key, value) =>
+    request("/strategic-partners/settings", { method: "POST", body: JSON.stringify({ key, value }) }),
+  sendStrategicPartnerCandidates: (ids) =>
+    request("/strategic-partners/candidates/send", { method: "POST", body: JSON.stringify({ ids }) }),
+  rejectStrategicPartnerCandidate: (id) =>
+    request(`/strategic-partners/candidates/${id}/reject`, { method: "POST", body: "{}" }),
+  runStrategicPartners: () => request("/strategic-partners/run", { method: "POST", body: "{}" }),
+  makePartnerInvite: (email, first_name) =>
+    request("/strategic-partners/invite", { method: "POST", body: JSON.stringify({ email, first_name }) }),
   // Switches: main-app features off or on, on the database in the header.
   getSwitches: () => request("/switches"),
   getHelpBotSummary: (days = 30) => request(`/help-bot/summary?days=${days}`),

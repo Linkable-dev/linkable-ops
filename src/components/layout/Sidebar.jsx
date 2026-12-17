@@ -337,6 +337,8 @@ export default function Sidebar() {
                      path.startsWith("/ai/agents") || path.startsWith("/ai/inbox"), brandsIcon)}
             {navItem("/gtm/creators", "Creators", path.startsWith("/gtm/creators"), creatorsIcon)}
             {navItem("/gtm/outreach", "Outreach", path.startsWith("/gtm/outreach"), outreachIcon)}
+            {/* Creator educators invited to three months of Pitch Pro. */}
+            {navItem("/gtm/partners", "Strategic partners", path.startsWith("/gtm/partners"), creatorsIcon)}
             {navItem("/blog", "Blog", path.startsWith("/blog"), blogIcon)}
           </div>
         )}

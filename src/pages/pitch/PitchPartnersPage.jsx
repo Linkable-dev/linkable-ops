@@ -9,6 +9,7 @@ import { Skeleton } from "../../components/ui/Skeleton";
 import { HelpList, HelpTip } from "../../components/gtm/QueueParts";
 import { Avatar, Who, Banner } from "../../components/pitch/PitchParts";
 import { partnerAccount, stuckAge, PARTNER_QUEUES, PAYOUT_REVIEW, BLOCKED } from "../../components/pitch/pitchLabels";
+import { invitedLine } from "../../components/gtm/strategicPartners.js";
 
 // Pitch Partners (main app QA 132): creators who promote Pitch. They apply
 // with their main account and what they would post; Approve gives them 30
@@ -27,6 +28,7 @@ const HELP = [
   ["Payouts", "Her first payout, one larger than usual and one after many sign ups in a week wait in Payouts to approve. Check her creators look real, then Approve: the next hourly run pays up to that amount, in that currency, within 7 days. More than that waits here again."],
   ["Stuck payouts", "Shown above Payouts to approve: a payout started over an hour ago but never recorded. Linkable checks them against Stripe every 15 minutes; Reconcile checks one now."],
   ["Blocked", "A creator who pays with a card the partner has used, or signs up with her company email domain, earns her nothing. Those payments are counted on her card."],
+  ["Invited", "Strategic partners: people who teach creators and used a private invitation (GTM → Strategic partners). They get three months of Pitch Pro with nothing asked, and twelve if they post a video within 14 days. Active means they have sent a pitch since they started."],
   ["Remove", "Ends the partnership: her link opens brand sign up again and new payments earn her nothing. What she earned before is still paid."],
 ];
 
@@ -68,7 +70,7 @@ function ApplicationCard({ r, queue, onDone, onFailed }) {
       <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
         <Who picture={<Avatar name={r.name} />} title={r.name || r.email} sub={r.email} />
         <span style={{ marginLeft: "auto", fontSize: 12, color: t.textMuted }}>
-          {isVideo ? `Video sent ${friendlyDate(r.video_submitted_at)}` : `Applied ${friendlyDate(r.applied_at)}`}
+          {isVideo ? `Video sent ${friendlyDate(r.video_submitted_at)}` : r.programme === "strategic" && r.activated_at ? `Started ${friendlyDate(r.activated_at)}` : `Applied ${friendlyDate(r.applied_at)}`}
         </span>
       </div>
 
@@ -84,13 +86,25 @@ function ApplicationCard({ r, queue, onDone, onFailed }) {
               {[r.pro_until && `Pitch Pro until ${friendlyDate(r.pro_until)}`, `${r.signups} signed up`, `${r.on_pro} on Pitch Pro`].filter(Boolean).join(" · ")}
             </div>
           )}
+          {/* Invited (strategic) partners: whether they use what they were given. */}
+          {r.programme === "strategic" && (
+            <div style={{ marginTop: 10 }}>
+              {Number(r.pitches_sent) > 0 ? <Tag color="#16A34A">Active</Tag> : <Tag color="#B45309">Inactive</Tag>}
+              <div style={{ fontSize: 13, marginTop: 6, lineHeight: 1.5, color: t.textMuted }}>{invitedLine(r, friendlyDate)}</div>
+            </div>
+          )}
         </div>
         <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", color: t.textMuted, marginBottom: 8 }}>What she would post</div>
-          <div style={{ fontSize: 13, lineHeight: 1.55, whiteSpace: "pre-wrap" }}>{r.post_idea}</div>
-          <div style={{ marginTop: 8 }}>
-            {r.usage_rights ? <Tag color="#16A34A">Video reuse agreed</Tag> : <Tag color="#B45309">No reuse agreed</Tag>}
-          </div>
+          {r.programme === "strategic" ? <>
+            <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", color: t.textMuted, marginBottom: 8 }}>How she joined</div>
+            <div style={{ fontSize: 13, lineHeight: 1.55 }}>Invited as a strategic partner: three months of Pitch Pro, nothing asked. A video within 14 days makes it twelve.</div>
+          </> : <>
+            <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: 0.4, textTransform: "uppercase", color: t.textMuted, marginBottom: 8 }}>What she would post</div>
+            <div style={{ fontSize: 13, lineHeight: 1.55, whiteSpace: "pre-wrap" }}>{r.post_idea}</div>
+            <div style={{ marginTop: 8 }}>
+              {r.usage_rights ? <Tag color="#16A34A">Video reuse agreed</Tag> : <Tag color="#B45309">No reuse agreed</Tag>}
+            </div>
+          </>}
         </div>
         {(isVideo || r.video_url) && (
           <div style={{ minWidth: 0 }}>
@@ -132,7 +146,7 @@ function ApplicationCard({ r, queue, onDone, onFailed }) {
           </Btn>
         </div>
       )}
-      {queue === "approved" && (
+      {(queue === "approved" || queue === "strategic") && (
         <>
           {removing && (
             <div style={{ marginTop: 16 }}>
@@ -166,7 +180,7 @@ function ApplicationCard({ r, queue, onDone, onFailed }) {
             </> : <>
               <Btn variant="secondary" onClick={() => setRejecting(true)} disabled={!!busy}>{isVideo ? "Not found" : "Reject"}</Btn>
               <Btn onClick={() => act(isVideo ? "verify" : "approve")} loading={!!busy}>
-                {isVideo ? "Live: add 2 months" : "Approve: 30 days of Pitch Pro"}
+                {isVideo ? (r.programme === "strategic" ? "Live: 12 months in all" : "Live: add 2 months") : "Approve: 30 days of Pitch Pro"}
               </Btn>
             </>}
           </div>

@@ -32,6 +32,7 @@ import { sendDue as sendDirectOutreach, trackOutcomes, claimRound } from "../lib
 import { findFounders, moveToFounders, founderHolds } from "../lib/founder-address.js";
 import { collectNames, submitNames } from "../lib/founder-names.js";
 import { answerPending } from "../lib/outreach-answers.js";
+import { runPipeline as runStrategicPartners } from "../lib/strategic-partners.js";
 
 // Decides whether a campaign's per-campaign schedule says "fire now". Returns
 // null if not due, or { cap } for the per-invocation cap when due.
@@ -205,6 +206,19 @@ export function cronRoutes() {
       res.json({ named, found, moved, searching });
     } catch (err) {
       console.error("/cron/founder-addresses error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Strategic partners (lib/strategic-partners.js): find, read and judge the
+  // next few people, and hand over the qualified ones when that is on. Does
+  // nothing while the team's switch `partner_pipeline` is off.
+  router.get("/strategic-partners", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      res.json(await runStrategicPartners());
+    } catch (err) {
+      console.error("/cron/strategic-partners error:", err);
       res.status(500).json({ error: err.message });
     }
   });

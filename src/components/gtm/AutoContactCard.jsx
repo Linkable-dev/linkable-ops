@@ -24,6 +24,7 @@ const WHO = {
   brand_b: "Brands, with an affiliate app",
   creator: "Creators, saw their post",
   creator_cold: "Creators, found by search",
+  creator_partner: "Strategic partners",
 };
 
 // "3 (12%)": a count and what part of the people reached it is.

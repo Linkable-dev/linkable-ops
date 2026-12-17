@@ -266,6 +266,8 @@ export const PARTNER_QUEUES = [
     count: (n) => `${n} ${n === 1 ? "payout" : "payouts"} waiting for you` },
   { value: "approved", label: "Partners", empty: "No Pitch Partners yet.",
     count: (n) => `${n} Pitch ${n === 1 ? "Partner" : "Partners"}` },
+  { value: "strategic", label: "Invited", empty: "No invited partners yet. People who use a strategic partner invitation show up here.",
+    count: (n) => `${n} invited ${n === 1 ? "partner" : "partners"}` },
   { value: "rejected", label: "Rejected", empty: "Nobody rejected.",
     count: (n) => `${n} rejected` },
   { value: "removed", label: "Removed", empty: "Nobody removed.",

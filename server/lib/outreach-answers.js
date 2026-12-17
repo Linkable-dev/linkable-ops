@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 import { supabase } from "./supabase.js";
 import { claudeMessage, cachedSystem } from "./anthropic.js";
 import { facts } from "./facts.js";
-import { MAILBOXES, SEQUENCES, asHtml, compose, sequenceAtStep } from "./direct-outreach.js";
+import { MAILBOXES, SEQUENCES, PARTNER_SEQUENCE, asHtml, compose, sequenceAtStep } from "./direct-outreach.js";
+import { createPartnerInvite } from "./pitchPartners.js";
 
 const TABLE = "prospector_outbox";
 const EMAILS = "prospector_outbox_emails";
@@ -31,6 +32,18 @@ export function known() {
   if (knownCache == null) knownCache = `${facts()}\n\n${readFileSync(join(here, "..", "data", "outreach-answers.md"), "utf-8")}`;
   return knownCache;
 }
+
+// Strategic partners (lib/strategic-partners.js) are offered three months of
+// Pitch Pro; what may be said about that is its own page of facts, given only
+// when the person is one of them.
+let partnerCache = null;
+export function partnerFacts() {
+  if (partnerCache == null) partnerCache = readFileSync(join(here, "..", "data", "outreach-partner-answers.md"), "utf-8");
+  return partnerCache;
+}
+export const isPartner = (row) => row?.sequence === PARTNER_SEQUENCE;
+/** Everything that may be stated to this person. */
+export const knownFor = (row) => (isPartner(row) ? `${known()}\n\n${partnerFacts()}` : known());
 
 // US dollars per million tokens, for the cost kept on each person.
 const PRICE = { in: 4, out: 20 };
@@ -50,6 +63,15 @@ export const LINKS = {
   demo: "https://calendly.com/federico-linkable/linkable-demo",
   shopify: "https://apps.shopify.com/linkable-1",
 };
+
+// What a strategic partner is given when they say yes. The answer is written
+// with this address; the private link (made by the main app, valid 24 hours
+// from when the answer leaves) takes its place as the email is sent.
+export const PARTNER_INVITE_LINK = `${LINKS.signup}/partners/invite`;
+
+const FOR_PARTNER = `This person teaches, coaches or leads other creators, and we invited them as a strategic partner: three months of Pitch Pro, free, with nothing asked in return. The facts about that invitation are under "The strategic partner invitation" below, and they apply to this person.
+When they say yes, or ask for the link or how to start, give them ${PARTNER_INVITE_LINK} written exactly like that (their own private link takes its place when the email is sent), and say that it is their private link and works for 24 hours. For this person that is the link to give, not the sign-up link.
+Do not bring up the video, the commission or the partner link unless they ask about promoting Linkable or what else is possible.`;
 
 const RULES = `You answer emails for Linkable, a platform where ecommerce brands and creators work together. Someone we emailed has written back, and you write the reply that goes to them.
 
@@ -128,7 +150,8 @@ function brief(row, now) {
   const theList = row.audience === "brand" && list.length
     ? `\n\nThe list (creators we saw posting about this brand, with the post):\n${list.join("\n")}`
     : "";
-  return `${FOR_AUDIENCE[row.audience]}${theList}\n\nThe exchange so far, oldest first:\n\n${lines.join("\n\n")}\n\nDecide what their latest message is and what to do. If you answer, write the reply.`;
+  const who = isPartner(row) ? `${FOR_PARTNER}\n\n${partnerFacts()}` : FOR_AUDIENCE[row.audience];
+  return `${who}${theList}\n\nThe exchange so far, oldest first:\n\n${lines.join("\n\n")}\n\nDecide what their latest message is and what to do. If you answer, write the reply.`;
 }
 
 // ---------------------------------------------------------------- the checks --
@@ -188,6 +211,20 @@ export function answerProblem(reply, factsText = known(), list = []) {
   return "";
 }
 
+/** The private invitation is for invited partners only, and a partner who
+ *  says yes must be given it. "" when the answer is right about that. Pure. */
+export function partnerLinkProblem(reply, row, intent) {
+  const has = String(reply || "").includes(PARTNER_INVITE_LINK);
+  if (!isPartner(row)) return has ? "the answer has the partner invitation link, which is not for this person" : "";
+  if (intent === "interested" && !has) return `they said yes, so the answer must carry ${PARTNER_INVITE_LINK}`;
+  return "";
+}
+
+/** The answer with their own private link in place of the bare address. */
+export function withPartnerInvite(text, url) {
+  return String(text).split(PARTNER_INVITE_LINK).join(url);
+}
+
 /** When an answer leaves. Minutes after their message, never the same
  *  number twice, and never in the night. */
 export function answerTime(now = new Date(), random = Math.random) {
@@ -244,7 +281,8 @@ export async function decide(row, { ask = claudeMessage, now = new Date() } = {}
     if (out.action !== "answer") {
       return { action: out.action === "no_answer" ? "no_answer" : "hand_over", intent, reply: "", reason: String(out.reason || "").slice(0, 400), cost };
     }
-    problem = answerProblem(out.reply, known(), row.audience === "brand" ? creatorList(row) : []);
+    problem = answerProblem(out.reply, knownFor(row), row.audience === "brand" ? creatorList(row) : [])
+      || partnerLinkProblem(out.reply, row, intent);
     if (!problem) return { action: "answer", intent, reply: withSignupLink(String(out.reply).trim(), row), reason: String(out.reason || "").slice(0, 400), cost };
   }
   return { action: "hand_over", intent: "other", reply: "", reason: `The answer written for this was refused twice: ${problem}.`, cost };
@@ -273,7 +311,7 @@ async function save(id, fields) {
 }
 
 /** The answer as it is handed to the mail service. Pure. */
-export function answerMessage(row, reply, at) {
+export function answerMessage(row, reply, at, inviteUrl = "") {
   const theirs = [...(row.conversation || [])].reverse().find((m) => m.from === "them") || {};
   const first = (row.subject || theirs.subject || "").trim();
   const subject = /^re:/i.test(first) ? first : `Re: ${first || "your message"}`;
@@ -294,8 +332,10 @@ export function answerMessage(row, reply, at) {
       to: [row.to_email],
       reply_to: replyTo(),
       subject,
-      text: name ? `${reply}\n\n${name}` : reply,
-      html: asHtml(name ? `${reply}\n\n${name}` : reply),
+      // What is kept on the row is `reply`, with the bare address: the
+      // private link is in the email and nowhere else.
+      text: withPartnerInvite(name ? `${reply}\n\n${name}` : reply, inviteUrl || PARTNER_INVITE_LINK),
+      html: asHtml(withPartnerInvite(name ? `${reply}\n\n${name}` : reply, inviteUrl || PARTNER_INVITE_LINK)),
       headers,
       scheduled_at: new Date(at).toISOString(),
     },
@@ -326,7 +366,7 @@ function noteToMailbox(row, theirs, decision, at) {
  * person. `row` is the full outbox row, with their message already in its
  * conversation. Everything it does is written back to the row.
  */
-export async function answerPerson(row, { ask, send = resend, now = new Date(), random = Math.random } = {}) {
+export async function answerPerson(row, { ask, send = resend, now = new Date(), random = Math.random, invite = createPartnerInvite } = {}) {
   const theirs = [...(row.conversation || [])].reverse().find((m) => m.from === "them");
   if (!theirs) return { action: "none" };
 
@@ -354,15 +394,32 @@ export async function answerPerson(row, { ask, send = resend, now = new Date(), 
   let at = null;
   if (decision.action === "answer") {
     at = answerTime(now, random);
-    const message = answerMessage(current, decision.reply, at);
-    const sent = await send(message.payload);
+    // A partner's yes: their private link, valid 24 hours from when this
+    // answer leaves. Real people are in production, so that is where it is made.
+    let inviteUrl = "";
+    let inviteError = "";
+    if (isPartner(current) && decision.reply.includes(PARTNER_INVITE_LINK)) {
+      try {
+        inviteUrl = (await invite({
+          email: row.to_email, firstName: row.variables?.firstName || "", ref: `outbox:${row.id}`,
+          actor: "outreach", sendAt: at,
+        }, "prod")).url;
+      } catch (err) {
+        inviteError = String(err.message || err).slice(0, 160);
+      }
+    }
+    const message = answerMessage(current, decision.reply, at, inviteUrl);
+    const sent = inviteError ? { ok: false } : await send(message.payload);
     if (!sent.ok) {
       decision.action = "hand_over";
-      decision.reason = `An answer was written but could not be sent (${sent.error}).`;
+      decision.reason = inviteError
+        ? `They said yes, but their invitation link could not be made (${inviteError}). Make one on the Strategic partners page and send it to them.`
+        : `An answer was written but could not be sent (${sent.error}).`;
       patch.needs_person = true;
       patch.needs_person_reason = decision.reason;
     } else {
-      patch.conversation = [...kept, { from: "us", auto: true, at: at.toISOString(), subject: message.subject, text: message.payload.text, message_id: message.messageId, resend_id: sent.id }];
+      const kept_text = String(row.variables?.signature || "").trim() ? `${decision.reply}\n\n${String(row.variables.signature).trim()}` : decision.reply;
+      patch.conversation = [...kept, { from: "us", auto: true, at: at.toISOString(), subject: message.subject, text: kept_text, message_id: message.messageId, resend_id: sent.id }];
       patch.auto_answers = current.auto_answers + 1;
       await supabase.from(EMAILS).insert({
         outbox_id: row.id, audience: row.audience, sequence: row.sequence, step: 0, kind: "answer",

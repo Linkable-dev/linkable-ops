@@ -21,7 +21,7 @@ import { SkeletonListRows } from "../components/ui/Skeleton";
 const WHO = { brand: "Brands", creator: "Creators" };
 const WORDING = {
   brand_a: "No affiliate app", brand_b: "Has an affiliate app",
-  creator: "Saw their post", creator_cold: "Found by search",
+  creator: "Saw their post", creator_cold: "Found by search", creator_partner: "Strategic partner",
 };
 const STAGE = {
   waiting: "Waiting to start", in_progress: "In progress", finished: "Finished, no reply",

@@ -33,11 +33,15 @@ export const APPLICATION = {
   22: ["video_note", "string"], 23: ["blocked_earnings", "int"], 24: ["blocked_reason", "string"],
   25: ["payout_review_reason", "string"], 26: ["payout_review_since", "string"], 27: ["payout_review_amount", "string"],
   28: ["payout_review_currency", "string"], 29: ["payout_review_minor", "int"],
+  // Invited partners (strategic): "strategic" in programme, when they
+  // activated, how much they pitch, and when their link stops.
+  30: ["programme", "string"], 31: ["activated_at", "string"], 32: ["pitches_sent", "int"],
+  33: ["last_pitch_at", "string"], 34: ["link_expires_at", "string"],
 };
 const LIST = { 1: ["partners", { repeated: true, schema: APPLICATION }], 2: ["total", "int"] };
 const DECISION_RESPONSE = { 1: ["status", "string"], 2: ["video_status", "string"], 3: ["pro_until", "string"] };
 
-export const QUEUES = ["applications", "videos", "payouts", "approved", "rejected", "removed"];
+export const QUEUES = ["applications", "videos", "payouts", "approved", "strategic", "rejected", "removed"];
 // What a decision can be: an application (approve, reject), a payout that
 // waits for the team (approve_payout), a partner (remove, with a reason).
 export const DECISIONS = ["approve", "reject", "approve_payout", "remove"];
@@ -154,7 +158,27 @@ export async function reconcilePitchPartnerPayout(batch, { admin } = {}, target)
   return res;
 }
 
+// A private invitation for a strategic partner: three months of Pitch Pro,
+// the link valid for 24 hours from `sendAt` (when the email carrying it
+// leaves). The main app makes it and returns the link once; ops never stores
+// the token.
+const INVITE = { 1: ["status", "string"], 2: ["url", "string"], 3: ["expires_at", "string"] };
+
+export async function createPartnerInvite({ email, firstName = "", ref = "", actor = "", sendAt = null } = {}, target) {
+  const to = String(email || "").trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw fail(400, "That email address doesn’t look right.");
+  // CreatePartnerInviteRequest: email 1, first_name 2, ref 3, actor 4, send_at 5.
+  const bytes = await call("CreatePartnerInvite", encodeFields({
+    1: to, 2: String(firstName || "").slice(0, 60), 3: String(ref || "").slice(0, 120), 4: String(actor || ""),
+    5: sendAt ? new Date(sendAt).toISOString() : "",
+  }), target);
+  const res = decodeMessage(bytes, INVITE);
+  if (!res.url) throw fail(502, "The main app made no invitation link. Try again.");
+  console.log(`[strategic-partners] invite target=${target} actor=${actor} ref=${ref} expires=${res.expires_at}`);
+  return res;
+}
+
 export const pitchPartnersClient = {
   list: listPitchPartners, decide: decidePitchPartner, video: verifyPitchPartnerVideo,
-  stuck: listStuckPitchPartnerPayouts, reconcile: reconcilePitchPartnerPayout,
+  stuck: listStuckPitchPartnerPayouts, reconcile: reconcilePitchPartnerPayout, invite: createPartnerInvite,
 };

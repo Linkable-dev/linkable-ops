@@ -59,6 +59,48 @@ const CREATOR_FOLLOW_UPS = [
     ],
   },
 ];
+// Strategic partners (pillar 1 of the creator acquisition plan): creator
+// educators, coaches and community owners in the UK and the US. Four emails
+// over 21 days (days 0, 4, 11 and 21) offering three months of Pitch Pro with
+// nothing asked in return. A yes gets a private invitation link from the
+// reply (lib/outreach-answers.js); nobody is sent the link unasked.
+const PARTNER_GIFT =
+  "I'd like to give you three months of Pitch Pro, free: 100 pitches a month and Auto Pitch, which can send them for you. No commitment and nothing to post.";
+export const PARTNER_SEQUENCE = "creator_partner";
+const PARTNER_STEPS = [
+  {
+    afterDays: 0,
+    subject: "three months of Pitch Pro for you",
+    body: ["{{greeting}}", "{{opening}}", WHAT_IT_IS, PARTNER_GIFT, "Want me to send you your invitation link?", SIGN_OFF],
+  },
+  {
+    afterDays: 4,
+    body: [
+      "{{greeting}}",
+      "{{brandsLine}}",
+      "With Pitch Pro you could pitch each of them this week. The three months are still yours if you'd like them.",
+      SIGN_OFF,
+    ],
+  },
+  {
+    afterDays: 7,
+    body: [
+      "{{greeting}}",
+      "One thing about pitching. The slow part is rarely the proposal. It's finding who to write to at the brand, and chasing an answer afterwards. Pitch does both for you, so the time goes into choosing the right brands.",
+      "If you'd like to try it with the people you teach, the three months of Pitch Pro are open to you. Just say yes and I'll send the link.",
+      SIGN_OFF,
+    ],
+  },
+  {
+    afterDays: 10,
+    body: [
+      "{{greeting}}",
+      "Last one from me. The three months of Pitch Pro stay open for you: reply yes and I'll send your invitation link.",
+      "Either way, good luck with it.",
+      SIGN_OFF,
+    ],
+  },
+];
 const LAST_BRAND_STEP = {
   afterDays: 7,
   body: ["{{greeting}}", "Last one from me, I won't keep going.", "{{closingOffer}}", "Otherwise no hard feelings, good luck with it.", SIGN_OFF],
@@ -161,6 +203,7 @@ export const SEQUENCES = {
       ...CREATOR_FOLLOW_UPS,
     ],
   },
+  [PARTNER_SEQUENCE]: { audience: "creator", steps: PARTNER_STEPS },
 };
 
 // Italian and Spanish, for brands and creators in Italy and Spain. The worker
