@@ -4,7 +4,7 @@ import { SEQUENCES, ACQUISITION_SEQUENCE, PARTNER_SEQUENCE, LANES, compose, next
 import {
   VERTICALS, TOTAL, WEIGHTS, SEARCHES, DEFAULTS, LIMITS, QUALIFY_AT, PRIORITY_AT,
   cellShare, nextSearch, verdict, creatorProblem, outboxRow, signupLink, pickBrands, brandLines,
-  roomToday, chooseCreators, settingProblem, kpiRow,
+  roomToday, chooseCreators, settingProblem, kpiRow, lastPostWords,
 } from "../lib/creator-acquisition.js";
 import { kpiCell, KPI_COLUMNS, runSummary, acquisitionCostLine } from "../../src/components/gtm/creatorAcquisition.js";
 
@@ -248,4 +248,12 @@ test("the notice after a run and the cost line read as sentences", () => {
   assert.match(runSummary({ full: true }), /has been reached/);
   assert.match(acquisitionCostLine({ credits: 10, ai_usd: 1.5, total: null }), /Set the credit rate/);
   assert.match(acquisitionCostLine({ credits: 10, ai_usd: 1.5, total: 61.5, per_pro: 30.75 }), /\$30\.75 per paying creator/);
+});
+
+test("the last post is given to the scorer as days ago, so it needs no calendar", () => {
+  const now = new Date("2027-01-20T10:00:00Z");
+  assert.equal(lastPostWords("2027-01-20T08:00:00Z", now), "today");
+  assert.equal(lastPostWords("2027-01-19T08:00:00Z", now), "1 day ago");
+  assert.equal(lastPostWords("2027-01-08T10:00:00Z", now), "12 days ago");
+  assert.equal(lastPostWords(null, now), "unknown");
 });
