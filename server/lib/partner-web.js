@@ -21,7 +21,8 @@ import { TABLE, COUNTRIES, QUALIFY_MODEL, kept, keep, patch, costOf, addAiSpend,
 
 // We say who we are, as the main app does when it reads a brand's site.
 export const USER_AGENT = "Mozilla/5.0 (compatible; LinkableBot/1.0; +https://www.linkable.link/bot)";
-const PAGE_BYTES = 600_000;
+// Long pages keep their address in the footer, so a page is read whole up to this.
+const PAGE_BYTES = 2_500_000;
 
 /** Why an address must not be fetched; "" when it may. Only public https
  *  pages by name: nothing local, no bare IP, no odd port. Pure. */
@@ -103,9 +104,22 @@ const NOT_THEIRS = /(^|\.)(sentry\.io|wixpress\.com|example\.(com|org)|domain\.c
 const NO_REPLY = /^(no-?reply|do-?not-?reply|noreply|mailer-daemon|postmaster|abuse|privacy|legal|dpo|billing|accounts?|jobs|careers|press)@/i;
 const SHARED = /^(info|hello|hi|hey|contact|team|support|admin|office|enquir(y|ies)|inquir(y|ies)|mail|help)@/i;
 
+/** An address hidden by Cloudflare's "email protection": hex bytes, the
+ *  first one the key every other is XORed with. "" when it is not one. Pure. */
+export function shieldedEmail(hex) {
+  const h = String(hex || "");
+  if (!/^([0-9a-f]{2}){6,130}$/i.test(h)) return "";
+  const key = parseInt(h.slice(0, 2), 16);
+  let out = "";
+  for (let i = 2; i < h.length; i += 2) out += String.fromCharCode(parseInt(h.slice(i, i + 2), 16) ^ key);
+  return /^[\x21-\x7e]+@[\x21-\x7e]+$/.test(out) ? out : "";
+}
+
 /** The addresses published on a page, the most personal first. Pure. */
 export function emailsIn(html, site = "") {
-  const text = String(html || "").replace(/&#64;|&commat;/gi, "@").replace(/%40/g, "@");
+  const text = String(html || "")
+    .replace(/(?:data-cfemail=["']|\/cdn-cgi\/l\/email-protection#)([0-9a-f]+)/gi, (all, hex) => `${all} ${shieldedEmail(hex)} `)
+    .replace(/&#64;|&#x40;|&commat;/gi, "@").replace(/%40/g, "@");
   const found = new Set();
   for (const m of text.matchAll(/[a-z0-9][a-z0-9._%+-]{0,62}@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/gi)) {
     const email = m[0].toLowerCase().replace(/^(mailto:)/, "");
@@ -265,7 +279,35 @@ export async function researchWeb({ ask = claudeMessage, now = new Date(), force
 
 // ---------------------------------------------------------------- address --
 
-const CONTACT_PATHS = ["", "/contact", "/about"];
+// Where a site says how to reach its owner, the likeliest first.
+const CONTACT_WORDS = [/contact|get[-_\s]?in[-_\s]?touch|say[-_\s]?hello|email[-_\s]?me|reach/i, /work[-_\s]?with|collab|partner|hire|booking|enquir|inquir/i, /about|meet|hello|bio|story|press|media/i];
+const CONTACT_PATHS = ["/contact", "/about", "/contact-us", "/work-with-me", "/about-me"];
+// Pages read for one person, and the time they may take in all.
+const PAGES_EACH = 7;
+const PAGES_MS = 14_000;
+
+/** The pages of a site worth reading for an address: the links on a page
+ *  that go to the same site and look like "contact", "work with me" or
+ *  "about", the likeliest first. Pure. */
+export function contactLinks(html, pageUrl) {
+  let base;
+  try { base = new URL(pageUrl); } catch { return []; }
+  const host = base.hostname.toLowerCase().replace(/^www\./, "");
+  const found = new Map();
+  for (const m of String(html || "").matchAll(/<a\b[^>]*?href=["']([^"'#\s]+)[^>]*>([\s\S]{0,200}?)<\/a>/gi)) {
+    let u;
+    try { u = new URL(m[1].replace(/&amp;/g, "&"), base); } catch { continue; }
+    if (u.protocol !== "https:" || u.hostname.toLowerCase().replace(/^www\./, "") !== host) continue;
+    if (/\.(pdf|jpe?g|png|gif|webp|zip|mp4|mp3)$/i.test(u.pathname) || u.pathname === "/" ) continue;
+    const words = `${u.pathname} ${m[2].replace(/<[^>]+>/g, " ")}`;
+    const rank = CONTACT_WORDS.findIndex((re) => re.test(words));
+    if (rank < 0) continue;
+    u.hash = ""; u.search = "";
+    const key = u.toString();
+    if (!found.has(key) || found.get(key) > rank) found.set(key, rank);
+  }
+  return [...found].sort((a, b) => a[1] - b[1] || a[0].length - b[0].length).map(([url]) => url).slice(0, 6);
+}
 const ADDRESS_PER_RUN = 4;
 const VERIFY_MS = 20_000;
 
@@ -293,14 +335,28 @@ async function inTime(verify, email) {
 }
 
 /** The address published on a person's own site, read by us. */
-export async function publishedEmail(website, { read = (u) => readPage(u, { ms: 5000 }) } = {}) {
+export async function publishedEmail(website, { read = (u) => readPage(u, { ms: 4000 }), also = "", now = Date.now } = {}) {
   let base;
   try { base = new URL(website); } catch { return ""; }
   const site = base.hostname.toLowerCase().replace(/^www\./, "");
-  const pages = [website, ...CONTACT_PATHS.slice(1).map((p) => `${base.origin}${p}`)];
-  for (const page of [...new Set(pages)]) {
-    const emails = emailsIn(await read(page), site);
+  const started = now();
+  const seen = new Set();
+  // The site's own front page and the page the person was found on first,
+  // then the pages they link to as "contact" or "about", then the usual
+  // addresses of such pages for a site whose menu we could not read.
+  const queue = [website, also].filter(Boolean);
+  const usual = CONTACT_PATHS.map((p) => `${base.origin}${p}`);
+  let linked = false;
+  while (queue.length && seen.size < PAGES_EACH && now() - started < PAGES_MS) {
+    const page = queue.shift();
+    const key = page.replace(/\/+$/, "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const html = await read(page);
+    const emails = emailsIn(html, site);
     if (emails.length) return emails[0];
+    if (!linked && html) { linked = true; queue.push(...contactLinks(html, page), ...usual); }
+    if (!queue.length && !linked) { linked = true; queue.push(...usual); }
   }
   return "";
 }
@@ -316,7 +372,7 @@ export async function addressWebCandidates({ read, verify = hunterVerify, limit 
   for (const row of data || []) {
     if (Date.now() > until) break;
     const website = row.links?.[0] || row.source_url;
-    const email = await publishedEmail(website, read ? { read } : {});
+    const email = await publishedEmail(website, { ...(read ? { read } : {}), also: row.source_url || "" });
     out.looked += 1;
     const at = new Date().toISOString();
     if (!email) {
