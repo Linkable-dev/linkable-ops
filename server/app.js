@@ -8,7 +8,7 @@ import { switchesRoutes } from "./routes/switches.js";
 import { strategicPartnersRoutes } from "./routes/strategic-partners.js";
 import { creatorAcquisitionRoutes } from "./routes/creator-acquisition.js";
 import { brandMatchingNumbersRoutes } from "./routes/brand-matching-numbers.js";
-import { brandNewsletterRoutes, brandNewsletterPublicRoutes, newsletterCors } from "./routes/brand-newsletter.js";
+import { brandNewsletterRoutes, brandNewsletterPublicRoutes, newsletterCors, updatesFeedCors } from "./routes/brand-newsletter.js";
 import { helpBotRoutes } from "./routes/help-bot.js";
 import { authRoutes, requireOpsAdmin } from "./routes/auth.js";
 import { conversationsRoutes, conversationsWebhookRoutes } from "./routes/conversations.js";
@@ -49,6 +49,8 @@ const app = express();
 // The website's newsletter sign-up form posts here from another origin, so
 // it gets its own rule, before the one below answers the browser's check.
 app.use("/api/newsletter/subscribe", newsletterCors);
+// The published product updates may be read from any page (reading only).
+app.use("/api/newsletter/updates", updatesFeedCors);
 
 // The browser origins are local-only; on Vercel the UI is served from the same
 // origin, so a permissive default costs nothing and an absent one breaks dev.

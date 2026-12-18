@@ -2,7 +2,7 @@ import { Router } from "express";
 import cors from "cors";
 import {
   overview, saveSetting, editEdition, approveEdition, unapproveEdition, skipEdition, prepareEdition, sendTest,
-  listSubscribers, removeSubscriber, listUpdates, saveUpdate, deleteUpdate, subscribe, unsubscribeNewsletter,
+  listSubscribers, removeSubscriber, listUpdates, saveUpdate, deleteUpdate, subscribe, unsubscribeNewsletter, publicUpdates,
 } from "../lib/brand-newsletter.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -80,6 +80,9 @@ export function brandNewsletterRoutes(lib = {}) {
 // The website's two addresses: the only pages allowed to post the sign-up form.
 export const NEWSLETTER_ORIGINS = ["https://www.linkable.link", "https://linkable.link"];
 export const newsletterCors = cors({ origin: NEWSLETTER_ORIGINS, methods: ["POST", "OPTIONS"] });
+// The list of published product updates is public by definition, so any page
+// may read it. This rule is for that one address and for reading only.
+export const updatesFeedCors = cors({ origin: "*", methods: ["GET"] });
 
 /** At most `max` sign-ups from one address on the internet in `windowMs`.
  *  Kept in memory, so it is per running copy of the server: enough to slow a
@@ -96,9 +99,22 @@ export function rateLimiter({ max = 5, windowMs = 10 * 60_000 } = {}) {
 }
 
 // What anybody can reach, mounted at /api/newsletter: the website's sign-up
-// form and the unsubscribe link in every edition.
-export function brandNewsletterPublicRoutes({ join = subscribe, leave = unsubscribeNewsletter, allow = rateLimiter() } = {}) {
+// form, the unsubscribe link in every edition and the published product
+// updates the website's What's new page is made from.
+export function brandNewsletterPublicRoutes({ join = subscribe, leave = unsubscribeNewsletter, allow = rateLimiter(), feed = publicUpdates } = {}) {
   const router = Router();
+
+  // GET /api/newsletter/updates -> { updates: [{ id, title, summary, url, published_on, anchor }] }
+  // Published updates only, newest first. The website reads it when it rebuilds.
+  router.get("/updates", updatesFeedCors, async (_req, res) => {
+    try {
+      const { updates } = await feed();
+      res.set("Cache-Control", "public, max-age=300").json({ updates });
+    } catch (e) {
+      console.error("[brand-newsletter] updates feed failed:", e);
+      res.status(500).json({ error: "The product updates can’t be read just now. Try again in a moment." });
+    }
+  });
 
   // POST /api/newsletter/subscribe { email, page, company }
   // `company` is a field no person sees; a robot that fills it gets a thank

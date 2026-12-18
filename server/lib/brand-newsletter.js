@@ -291,6 +291,9 @@ function using(deps = {}) {
     signups: (emails) => readSignups(emails, query),
     suppress: addSuppression,
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),
+    // The website's rebuild (blog-writer.js, which the blog uses too). Loaded
+    // when it is first needed: that file brings the whole article writer.
+    rebuild: async (reason) => (await import("./blog-writer.js")).triggerSiteRebuild(reason),
     ...deps,
   };
 }
@@ -1643,10 +1646,54 @@ export async function listUpdates({ deps = {} } = {}) {
   return { items: items.reverse() };
 }
 
-/** A new update (`id` null) or a change to one: its words, its link, and
- *  whether it is published. Published today unless a day is given. */
-export async function saveUpdate(id, body = {}, admin = null, { deps = {}, now = new Date() } = {}) {
+/** Where an update sits on the website's What's new page: `u-` and the
+ *  first eight characters of its id, so the link never changes when the
+ *  title does. Pure. */
+export function slugOf(update) {
+  return `u-${String(update?.id ?? "").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8)}`;
+}
+
+/** The link an update is saved with. One left on the page's own address (or
+ *  empty) points at the update's own entry there, so the newsletter's button
+ *  lands on it; any other page of ours is kept as written. Pure. */
+export function updateUrl(update, url) {
+  const given = String(url || "").trim();
+  return !given || given === WHATS_NEW_URL ? `${WHATS_NEW_URL}#${slugOf(update)}` : given;
+}
+
+/** Asks the website to draw its What's new page again. The update is saved
+ *  whether or not that works: the website also checks on its own schedule. */
+async function redrawSite(rebuild, reason) {
+  try {
+    await rebuild(reason);
+  } catch (e) {
+    console.error("[brand-newsletter] the website was not asked to rebuild:", e.message);
+  }
+}
+
+/**
+ * What the website's What's new page shows, for anybody who asks: published
+ * updates whose day has come, newest first, 100 at most. Only what is
+ * already public: no drafts, nobody's name, no times of writing.
+ */
+export async function publicUpdates({ deps = {}, now = new Date() } = {}) {
   const { db } = using(deps);
+  const today = ymd(now);
+  const rows = await db.all(UPDATES, { where: { status: "published" } });
+  const updates = rows
+    .filter((u) => u.status === "published" && u.published_on && String(u.published_on) <= today)
+    .sort((a, b) => String(b.published_on).localeCompare(String(a.published_on)) || String(b.created_at || "").localeCompare(String(a.created_at || "")))
+    .slice(0, 100)
+    .map((u) => ({ id: u.id, title: u.title, summary: u.summary || "", url: u.url || WHATS_NEW_URL, published_on: String(u.published_on).slice(0, 10), anchor: slugOf(u) }));
+  return { updates };
+}
+
+/** A new update (`id` null) or a change to one: its words, its link, and
+ *  whether it is published. Published today unless a day is given. Anything
+ *  that changes what the website shows (publishing, taking back, a change to
+ *  a published update) asks the website to rebuild. */
+export async function saveUpdate(id, body = {}, admin = null, { deps = {}, now = new Date() } = {}) {
+  const { db, rebuild } = using(deps);
   const current = id ? (await db.all(UPDATES, { where: { id } }))[0] : null;
   if (id && !current) throw fail(404, "That update doesn’t exist.");
   const next = {
@@ -1659,12 +1706,25 @@ export async function saveUpdate(id, body = {}, admin = null, { deps = {}, now =
   const day = /^\d{4}-\d{2}-\d{2}$/.test(String(body.published_on || "")) ? body.published_on : current?.published_on || null;
   next.published_on = next.status === "published" ? day || ymd(now) : day;
   next.updated_at = iso(now);
-  if (current) return { update: (await db.update(UPDATES, { id }, next))[0] };
-  return { update: await db.insert(UPDATES, { ...next, created_by: who(admin), created_at: iso(now) }) };
+  let update;
+  if (current) {
+    next.url = updateUrl(current, next.url);
+    update = (await db.update(UPDATES, { id }, next))[0];
+  } else {
+    // The entry's place on the page is made from its id, which the database
+    // gives out: save first, then write the link.
+    update = await db.insert(UPDATES, { ...next, created_by: who(admin), created_at: iso(now) });
+    const url = update ? updateUrl(update, next.url) : next.url;
+    if (update && url !== update.url) update = (await db.update(UPDATES, { id: update.id }, { url }))[0] || { ...update, url };
+  }
+  if (current?.status === "published" || next.status === "published") await redrawSite(rebuild, "product update saved");
+  return { update };
 }
 
 export async function deleteUpdate(id, { deps = {} } = {}) {
-  const { db } = using(deps);
+  const { db, rebuild } = using(deps);
+  const current = (await db.all(UPDATES, { where: { id } }))[0];
   await db.remove(UPDATES, { id });
+  if (current?.status === "published") await redrawSite(rebuild, "product update deleted");
   return { deleted: id };
 }

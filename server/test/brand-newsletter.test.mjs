@@ -7,10 +7,10 @@ import {
   sendProblem, editionTrouble, sendApproved, onNewsletterEvent, slotOf, unsubscribeNewsletter, subscribe,
   rate, editionNumbers, editionOutcomes, growthByWeek, numbers, audienceCounts, settingProblem,
   editEdition, approveEdition, unapproveEdition, skipEdition, sendTest, listSubscribers, removeSubscriber,
-  updateProblem, saveUpdate,
+  updateProblem, saveUpdate, deleteUpdate, publicUpdates, slugOf, updateUrl, WHATS_NEW_URL,
 } from "../lib/brand-newsletter.js";
 import { SIGNUP_SOURCE_KEYS, signupSourceJoin } from "../lib/signupSource.js";
-import { rateLimiter, NEWSLETTER_ORIGINS } from "../routes/brand-newsletter.js";
+import { rateLimiter, NEWSLETTER_ORIGINS, brandNewsletterPublicRoutes } from "../routes/brand-newsletter.js";
 import {
   editionStatusLine, editionActions, formOf, bodyOf, formChanged, formProblem, percent, count, signed, prepareLine,
   dayWords, NUMBER_COLUMNS, sourceLine,
@@ -100,8 +100,10 @@ function world(seed = {}, extra = {}) {
   const sent = [];
   const queries = [];
   const suppressed = [];
+  const rebuilds = [];
   const deps = {
     db,
+    rebuild: extra.rebuild || (async (reason) => { rebuilds.push(reason); return { triggered: true }; }),
     facts: async () => extra.facts || [],
     optOuts: async () => extra.optOuts || [],
     signups: async () => extra.signups || [],
@@ -112,7 +114,7 @@ function world(seed = {}, extra = {}) {
     read: async () => extra.posts || [],
     ask: extra.ask || (async () => { throw new Error("Claude should not be asked here"); }),
   };
-  return { db, deps, sent, queries, suppressed };
+  return { db, deps, sent, queries, suppressed, rebuilds };
 }
 
 const ON = [setting("brand_newsletter", true)];
@@ -1110,12 +1112,149 @@ test("product updates: only our own pages, and text before publishing", async ()
   const w = world();
   const made = await saveUpdate(null, { title: "WooCommerce integration", summary: "Connect your store." }, { name: "Luca" }, { deps: w.deps, now: THURSDAY });
   assert.equal(made.update.status, "draft");
-  assert.equal(made.update.url, "https://www.linkable.link/whats-new");
+  assert.equal(made.update.url, `https://www.linkable.link/whats-new#${slugOf(made.update)}`);
   assert.equal(made.update.published_on, null);
   const out = await saveUpdate(made.update.id, { status: "published" }, null, { deps: w.deps, now: THURSDAY });
   assert.equal(out.update.status, "published");
   assert.equal(out.update.published_on, "2026-12-24");
   await assert.rejects(saveUpdate("missing", { title: "x" }, null, { deps: w.deps }), (e) => e.status === 404);
+});
+
+// ---- the website's What's new page ----
+
+const UUID_A = "3f2a9c1e-5b7d-4e8f-9a10-2b3c4d5e6f70";
+const pageUpdate = (id, extra = {}) => ({
+  id, title: `Update ${id}`, summary: "What changed.", url: WHATS_NEW_URL, status: "published", published_on: "2026-12-21",
+  created_by: "Luca", created_at: "2026-12-20T09:00:00Z", updated_at: "2026-12-21T09:00:00Z", ...extra,
+});
+
+test("an update's place on the page comes from its id, never from its title", () => {
+  assert.equal(slugOf({ id: UUID_A, title: "WooCommerce integration" }), "u-3f2a9c1e");
+  assert.equal(slugOf({ id: UUID_A, title: "Renamed since" }), "u-3f2a9c1e");
+  assert.match(slugOf({ id: "product_updates-12" }), /^u-[a-z0-9]{1,8}$/);
+});
+
+test("the link: the page's own address points at the entry, another page of ours is kept", () => {
+  const u = { id: UUID_A };
+  assert.equal(updateUrl(u, WHATS_NEW_URL), "https://www.linkable.link/whats-new#u-3f2a9c1e");
+  assert.equal(updateUrl(u, ""), "https://www.linkable.link/whats-new#u-3f2a9c1e");
+  assert.equal(updateUrl(u, "  "), "https://www.linkable.link/whats-new#u-3f2a9c1e");
+  assert.equal(updateUrl(u, "https://www.linkable.link/blog/woocommerce"), "https://www.linkable.link/blog/woocommerce");
+  assert.equal(updateUrl(u, "https://www.linkable.link/whats-new#u-3f2a9c1e"), "https://www.linkable.link/whats-new#u-3f2a9c1e");
+});
+
+test("a saved update links to its own entry unless it was given another page", async () => {
+  const w = world();
+  const plain = await saveUpdate(null, { title: "Squarespace", summary: "Connect a Squarespace site.", url: "" }, null, { deps: w.deps, now: THURSDAY });
+  assert.equal(plain.update.url, `${WHATS_NEW_URL}#${slugOf(plain.update)}`);
+  assert.equal(w.db.tables[UPDATES][0].url, plain.update.url, "stored, not only answered");
+  const own = await saveUpdate(null, { title: "Pitch", summary: "Creators pitch brands.", url: "https://www.linkable.link/pitch" }, null, { deps: w.deps, now: THURSDAY });
+  assert.equal(own.update.url, "https://www.linkable.link/pitch");
+  // Changing the title leaves the link where it was; clearing an explicit link brings the entry's own back.
+  const renamed = await saveUpdate(plain.update.id, { title: "Squarespace integration" }, null, { deps: w.deps, now: THURSDAY });
+  assert.equal(renamed.update.url, plain.update.url);
+  const cleared = await saveUpdate(own.update.id, { url: WHATS_NEW_URL }, null, { deps: w.deps, now: THURSDAY });
+  assert.equal(cleared.update.url, `${WHATS_NEW_URL}#${slugOf(own.update)}`);
+  // One saved before entries had their own place gets it at the next save.
+  const old = world({ [UPDATES]: [pageUpdate(UUID_A, { status: "draft", published_on: null })] });
+  const touched = await saveUpdate(UUID_A, { summary: "Reworded." }, null, { deps: old.deps, now: THURSDAY });
+  assert.equal(touched.update.url, "https://www.linkable.link/whats-new#u-3f2a9c1e");
+});
+
+test("the public list: published and due only, newest first, and nothing private", async () => {
+  const w = world({ [UPDATES]: [
+    pageUpdate("a1", { published_on: "2026-11-20" }),
+    pageUpdate("a2", { published_on: "2026-12-21", created_at: "2026-12-20T09:00:00Z" }),
+    pageUpdate("a3", { published_on: "2026-12-21", created_at: "2026-12-21T08:00:00Z" }),
+    pageUpdate("a4", { status: "draft", published_on: null }),
+    pageUpdate("a5", { status: "draft", published_on: "2026-12-01" }),
+    pageUpdate("a6", { published_on: "2026-12-25" }),
+    pageUpdate("a7", { published_on: "2026-12-24", url: "https://www.linkable.link/pitch" }),
+    pageUpdate("a8", { published_on: null }),
+  ] });
+  const { updates } = await publicUpdates({ deps: w.deps, now: THURSDAY });
+  assert.deepEqual(updates.map((u) => u.id), ["a7", "a3", "a2", "a1"], "drafts, a future day and no day are left out");
+  assert.deepEqual(Object.keys(updates[0]).sort(), ["anchor", "id", "published_on", "summary", "title", "url"]);
+  assert.deepEqual(updates[0], { id: "a7", title: "Update a7", summary: "What changed.", url: "https://www.linkable.link/pitch", published_on: "2026-12-24", anchor: "u-a7" });
+  // The day after, the one dated for it appears.
+  const later = await publicUpdates({ deps: w.deps, now: new Date("2026-12-25T00:05:00Z") });
+  assert.equal(later.updates[0].id, "a6");
+});
+
+test("the public list is 100 at most", async () => {
+  const w = world({ [UPDATES]: Array.from({ length: 130 }, (_, i) => pageUpdate(`n${String(i).padStart(3, "0")}`, { created_at: `2026-12-20T09:00:${String(i % 60).padStart(2, "0")}Z` })) });
+  assert.equal((await publicUpdates({ deps: w.deps, now: THURSDAY })).updates.length, 100);
+});
+
+/** One request to the public router, with no server and no network. */
+function ask(router, { method = "GET", url, headers = {} }) {
+  return new Promise((resolve, reject) => {
+    const sent = {};
+    const res = {
+      statusCode: 200,
+      setHeader(k, v) { sent[k.toLowerCase()] = v; }, getHeader: (k) => sent[k.toLowerCase()], removeHeader(k) { delete sent[k.toLowerCase()]; },
+      set(k, v) { res.setHeader(k, v); return res; },
+      status(code) { res.statusCode = code; return res; },
+      json(body) { resolve({ status: res.statusCode, headers: sent, body }); return res; },
+      end() { resolve({ status: res.statusCode, headers: sent, body: null }); },
+    };
+    router.handle({ method, url, originalUrl: url, headers, query: {} }, res, (err) => (err ? reject(err) : resolve({ status: 404, headers: sent, body: null })));
+  });
+}
+
+test("the public address answers the list, readable from any page, kept five minutes", async () => {
+  const w = world({ [UPDATES]: [pageUpdate("a1"), pageUpdate("a2", { status: "draft", published_on: null })] });
+  const router = brandNewsletterPublicRoutes({ feed: () => publicUpdates({ deps: w.deps, now: THURSDAY }) });
+  const got = await ask(router, { url: "/updates", headers: { origin: "https://example.org" } });
+  assert.equal(got.status, 200);
+  assert.deepEqual(got.body.updates.map((u) => u.id), ["a1"]);
+  assert.equal(got.headers["cache-control"], "public, max-age=300");
+  assert.equal(got.headers["access-control-allow-origin"], "*");
+  assert.ok(!JSON.stringify(got.body).includes("Luca"), "nobody's name");
+  assert.ok(!/created_at|updated_at|created_by|status/.test(JSON.stringify(got.body)));
+});
+
+test("the public address: a failure is one plain sentence", async () => {
+  const router = brandNewsletterPublicRoutes({ feed: async () => { throw new Error("relation product_updates does not exist"); } });
+  const got = await ask(router, { url: "/updates" });
+  assert.equal(got.status, 500);
+  assert.equal(got.body.error, "The product updates can’t be read just now. Try again in a moment.");
+  assert.ok(!/relation|product_updates/.test(JSON.stringify(got.body)));
+});
+
+test("the website is asked to rebuild when what it shows changes, and only then", async () => {
+  const w = world();
+  const at = { deps: w.deps, now: THURSDAY };
+  const made = await saveUpdate(null, { title: "WooCommerce integration", summary: "Connect your store." }, null, at);
+  await saveUpdate(made.update.id, { summary: "Connect your WooCommerce store." }, null, at);
+  assert.equal(w.rebuilds.length, 0, "a draft, new or edited, is not on the website");
+  await saveUpdate(made.update.id, { status: "published" }, null, at);
+  assert.equal(w.rebuilds.length, 1, "published");
+  await saveUpdate(made.update.id, { title: "WooCommerce is here" }, null, at);
+  assert.equal(w.rebuilds.length, 2, "edited while published");
+  await saveUpdate(made.update.id, { status: "draft" }, null, at);
+  assert.equal(w.rebuilds.length, 3, "unpublished");
+  await saveUpdate(made.update.id, { title: "WooCommerce" }, null, at);
+  assert.equal(w.rebuilds.length, 3, "a draft again");
+  await deleteUpdate(made.update.id, { deps: w.deps });
+  assert.equal(w.rebuilds.length, 3, "a deleted draft");
+  const live = await saveUpdate(null, { title: "Squarespace", summary: "Connect a Squarespace site.", status: "published" }, null, at);
+  assert.equal(w.rebuilds.length, 4, "published as it was made");
+  await deleteUpdate(live.update.id, { deps: w.deps });
+  assert.equal(w.rebuilds.length, 5, "deleted while published");
+  assert.equal(w.db.tables[UPDATES].length, 0);
+  await deleteUpdate("nothing-there", { deps: w.deps });
+  assert.equal(w.rebuilds.length, 5);
+  await assert.rejects(saveUpdate(live.update.id, { status: "published" }, null, at), (e) => e.status === 404);
+  await assert.rejects(saveUpdate(null, { title: "", status: "published" }, null, at), (e) => e.status === 400);
+  assert.equal(w.rebuilds.length, 5, "nothing saved, nothing asked");
+});
+
+test("a rebuild that fails never fails the save", async () => {
+  const w = world({}, { rebuild: async () => { throw new Error("GitHub dispatch failed: 502"); } });
+  const out = await saveUpdate(null, { title: "Squarespace", summary: "Connect a Squarespace site.", status: "published" }, null, { deps: w.deps, now: THURSDAY });
+  assert.equal(out.update.status, "published");
+  assert.deepEqual(await deleteUpdate(out.update.id, { deps: w.deps }), { deleted: out.update.id });
 });
 
 test("only published updates of the week reach an edition", async () => {
