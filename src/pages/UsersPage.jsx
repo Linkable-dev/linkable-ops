@@ -906,11 +906,7 @@ function renderUserCell(key, row, ctx) {
                 visible in the list, not only after opening Manage. */}
             {row.hidden && <HiddenPill />}
           </span>
-          {row.store_website && (
-            <div style={{ fontSize: 11, color: theme.textMuted, fontWeight: 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {row.store_website}
-            </div>
-          )}
+          {row.store_website && <StoreWebsite url={row.store_website} />}
           {/* People the brand added to its team: not brands, so not rows. */}
           {row.team?.length > 0 && (
             <div
@@ -1390,11 +1386,7 @@ function renderDeletedCell(key, row, ctx) {
       return (
         <div style={{ minWidth: 0, fontSize: 13, fontWeight: 500, color: theme.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           <BrandLink userId={row.user_id}>{row.store_name || <span style={{ color: theme.textMuted, fontStyle: "italic" }}>(unnamed)</span>}</BrandLink>
-          {row.store_website && (
-            <div style={{ fontSize: 11, color: theme.textMuted, fontWeight: 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {row.store_website}
-            </div>
-          )}
+          {row.store_website && <StoreWebsite url={row.store_website} />}
         </div>
       );
     case "email":
@@ -1623,6 +1615,27 @@ function UnnamedBrand({ row }) {
     return <span title="Store not set up yet: the name creators pitched this brand under">{row.pitched_as} <span style={muted}>· store not set up</span></span>;
   }
   return <span style={muted}>(unnamed)</span>;
+}
+
+// The brand's website under its name, opening in a new tab. Stored values
+// sometimes lack the scheme ("yourmainstate.com"), so https:// is added.
+function StoreWebsite({ url }) {
+  const { theme } = useTheme();
+  const raw = String(url).trim();
+  const href = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  return (
+    <div style={{ fontSize: 11, fontWeight: 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        style={{ color: theme.textMuted, textDecoration: "underline", textUnderlineOffset: 2 }}
+      >
+        {raw}
+      </a>
+    </div>
+  );
 }
 
 function HiddenPill({ title = "Hidden from the marketplace (Discover, campaign feed, public campaign list). Not deleted — change under Manage → Marketplace visibility." }) {
