@@ -17,7 +17,9 @@ import { supabase } from "../lib/supabase.js";
 import { claudeMessage, cachedSystem } from "../lib/anthropic.js";
 import { sanitizeStyle, findStyleIssues } from "../automation/conversation-ai.js";
 import { discover, buildFilters, discoveryKey, COSTS } from "../lib/influencers-club.js";
-import { LANGUAGES, MAX_DM_CHARS } from "../lib/instagram-dm-writer.js";
+import { LANGUAGES, maxDmChars } from "../lib/instagram-dm-writer.js";
+import { linkEnding, refreshProgress, signedUpRows } from "../lib/instagram-dm-after.js";
+import { registerInstagramAfterRoutes } from "./instagram-dm-after.js";
 import { classifyMissing } from "../lib/lead-classifier.js";
 import { SEARCH_REQUESTED_KEY, searchState, startProspectorRun } from "../lib/prospector-run.js";
 import { refreshConversions } from "../lib/dm-conversions.js";
@@ -28,8 +30,9 @@ import { sendInstagramMessage, instagramConfigured } from "../lib/instagram-grap
 import { queueDmBrandForPitch } from "../lib/dm-pitch-brands.js";
 import {
   DM_COLUMNS, SETTINGS, readSettings, settingProblem, optionsFrom, countryOf, dmOpen, isDmOpen, todoOrder,
-  VERTICALS, NO_VERTICAL, verticalOf, filterVerticals, followupDue, isFollowupDue, FOLLOWUP_DAYS,
+  VERTICALS, NO_VERTICAL, verticalOf, filterVerticals, followupDue, isFollowupDue, FOLLOWUP_FROM_DAYS, FOLLOWUP_BY_DAYS,
   shapeDm, draftBatch, DRAFT_BATCH, PATHS, OTHER_PATH, pathOf, filterPaths, DM_SORTS, sortDm,
+  readTargets, sentProblem, draftIsStale,
 } from "../lib/instagram-dm-queue.js";
 
 const TABLE = "prospector_leads";
@@ -65,7 +68,7 @@ const LIST_COLUMNS = [
   "dm_sent_at",
 ].join(",");
 
-export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) {
+export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch, after = {} } = {}) {
   const router = express.Router();
 
   // The table may not exist yet — the migration ships with the pipeline, not
@@ -998,8 +1001,14 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
             order: (qy) => qy.order("dm_sent_at", { ascending: false, nullsFirst: false }) },
     skipped: { filter: (qy) => qy.eq("dm_state", "skipped"),
                order: (qy) => qy.order("first_seen_at", { ascending: false, nullsFirst: false }) },
-    // Sent, unanswered for FOLLOWUP_DAYS, not followed up: the second message.
+    // Sent, unanswered for FOLLOWUP_FROM_DAYS, not followed up: the second
+    // message. Oldest first, so a brand on its last day (FOLLOWUP_BY_DAYS)
+    // leads the list.
     followup: { filter: (qy) => followupDue(qy), order: (qy) => qy.order("dm_sent_at", { ascending: true }) },
+    // Registered after a DM, by its private link or matched another way:
+    // newest first.
+    signedup: { filter: (qy) => qy.not("converted_at", "is", null),
+                order: (qy) => qy.order("converted_at", { ascending: false, nullsFirst: false }) },
     // Taken out of the queue as not a brand (Claude, or a person), so the
     // verdict can be checked and undone.
     agencies: { filter: (qy) => qy.eq("is_agency", true).in("dm_state", ["none", "drafted"]),
@@ -1070,6 +1079,12 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
   });
 
   function dmError(res, error, what) {
+    if (/dm_offer|dm_invite|dm_call|dm_declined|dm_progress|converted_user_id|prospector_dm_steps/.test(error?.message || "")) {
+      return res.status(503).json({
+        error: "The Instagram page needs a database update before it can open.",
+        hint: "apply supabase/migrations/052_instagram_dm_pillar4.sql to the ops Supabase project",
+      });
+    }
     if (/dm_state|dm_text|ig_biography|intent_caption/.test(error?.message || "")) {
       return res.status(503).json({
         error: "the Instagram columns are missing",
@@ -1100,13 +1115,21 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
     );
     list = sort ? sortDm(list, sort) : DM_VIEWS[view].order(list).order("handle", { ascending: true });
 
-    const [listed, all, feed, requested] = await Promise.all([
+    const now = new Date();
+    const [listed, all, feed, requested, targets] = await Promise.all([
       list.range(offset, offset + limit - 1),
-      supabase.from(TABLE).select("tier,status,country,vertical,vertical_ai,vertical_effective,is_agency,decision,"
+      supabase.from(TABLE).select("handle,brand_name,ig_full_name,tier,status,country,vertical,vertical_ai,vertical_effective,is_agency,decision,"
         + "pushed_at,dm_state,dm_text,dm_sent_at,dm_followup_sent_at,converted_at,intent_posted_at,"
-        + "intent_caption,first_seen_at,source"),
+        + "intent_caption,first_seen_at,source,dm_offer,dm_invite_url,dm_invite_status,dm_invite_expires_at,"
+        + "dm_invite_claimed_at,dm_invite_open_count"),
       supabase.from("prospector_feed_status").select("*").eq("id", 1).maybeSingle(),
       supabase.from(SETTINGS).select("value").eq("key", SEARCH_REQUESTED_KEY).maybeSingle(),
+      // The board's targets, counted in the database. A failed count leaves
+      // the page without its targets line and nothing else.
+      readTargets(settings, now).catch((err) => {
+        console.error("/instagram targets:", err?.message || err);
+        return null;
+      }),
     ]);
     if (listed.error) return dmError(res, listed.error, "listing the Instagram queue");
     if (all.error) return dmError(res, all.error, "counting the Instagram queue");
@@ -1114,13 +1137,32 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
     const rows = all.data || [];
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
+    const offer = settings.dm_offer_complimentary === true;
+    // The "Signed up" tab: each brand with what it did in the app and the one
+    // step that is due (lib/instagram-dm-after.js).
+    const signedUp = view === "signedup"
+      ? await (after.signedUpRows || signedUpRows)(listed.data || [], { settings, now }).catch((err) => {
+        console.error("/instagram signed up:", err?.message || err);
+        return { leads: (listed.data || []).map((r) => shapeDm(r)), note: "The steps could not be worked out just now. Try again in a moment." };
+      })
+      : null;
     res.json({
-      leads: (listed.data || []).map(shapeDm),
+      leads: signedUp ? signedUp.leads : (listed.data || []).map((r) => shapeDm(r)),
+      signedUpNote: signedUp?.note || null,
       total: listed.count ?? (listed.data || []).length,
       settings,
+      // Today, this week and this month against the board's numbers, and
+      // whether new first DMs are done for now.
+      targets,
+      // Private links about to end unused: a thing to do, never a message.
+      linksEnding: settings.dm_private_invites === true
+        ? rows.map((r) => linkEnding(r, now)).filter(Boolean).sort((a, b) => a.expires_at.localeCompare(b.expires_at))
+        : [],
       counts: {
         todo: rows.filter((r) => isDmOpen(r, opts)).length,
-        drafted: rows.filter((r) => isDmOpen(r, opts) && r.dm_text).length,
+        // Ready to send: written, and written with today's offer setting.
+        drafted: rows.filter((r) => isDmOpen(r, opts) && r.dm_text && !draftIsStale(r, offer)).length,
+        signedup: rows.filter((r) => r.converted_at).length,
         // Waiting behind the setting, so switching it on is not a leap in the dark.
         // Counted with the team's countries, so the number is what ticking
         // the box would actually add (most have no known country).
@@ -1142,7 +1184,8 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
           && Date.now() - new Date(feed.data.last_scraped_at).getTime() > 3 * 86_400_000,
       } : null,
       instagramReplies: instagramConfigured(),
-      followupDays: FOLLOWUP_DAYS,
+      followupDays: FOLLOWUP_FROM_DAYS,
+      followupLastDay: FOLLOWUP_BY_DAYS,
       // The "Find new brands" button: running, cooling down, and how many
       // brands the last search added to the queue.
       search: (() => {
@@ -1173,7 +1216,7 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
       pathLabels: { ...Object.fromEntries(Object.entries(PATHS).map(([k, p]) => [k, p.label])),
                     [OTHER_PATH]: "Found another way" },
       sorts: Object.fromEntries(Object.entries(DM_SORTS).map(([k, s]) => [k, s.label])),
-      maxChars: MAX_DM_CHARS,
+      maxChars: maxDmChars(offer),
     });
   });
 
@@ -1262,7 +1305,11 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
   router.get("/instagram/results", async (_req, res) => {
     try {
       const conversions = await refreshConversions().catch((err) => ({ error: err.message }));
-      res.json({ ...(await dmResults()), conversions });
+      // What the sign-ups went on to do (first campaign, paying), kept on
+      // the lead so the counts below can read it. The results still load
+      // when the app cannot be read: those two numbers are then the last kept.
+      const progress = await refreshProgress().catch((err) => ({ error: err.message }));
+      res.json({ ...(await dmResults()), conversions, progress });
     } catch (err) {
       return dmError(res, err, "loading the results");
     }
@@ -1306,12 +1353,15 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
     res.json({ messages: data || [] });
   });
 
+  // The private link, the after sign-up steps, the call and "they said no".
+  registerInstagramAfterRoutes(router, after);
+
   // One lead's DM: edit the text, or record what happened to it.
   router.post("/instagram/:handle", async (req, res) => {
     const handle = String(req.params.handle).toLowerCase();
     const action = String(req.body?.action || "");
     const { data: lead, error } = await supabase
-      .from(TABLE).select(`${DM_COLUMNS},id`).eq("handle", handle).maybeSingle();
+      .from(TABLE).select(DM_COLUMNS).eq("handle", handle).maybeSingle();
     if (error) return dmError(res, error, "loading the lead");
     if (!lead) return res.status(404).json({ error: "no such lead" });
 
@@ -1326,15 +1376,15 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
       if (!["none", "drafted"].includes(state)) {
         return res.status(409).json({ error: "this one has already gone" });
       }
-      update = { dm_text: text || null, dm_state: text ? "drafted" : "none" };
+      // A message a person wrote or changed is theirs: it counts as written
+      // with today's offer setting, so no drafting round writes over it.
+      const offer = (await readSettings()).dm_offer_complimentary === true;
+      update = { dm_text: text || null, dm_state: text ? "drafted" : "none", dm_offer: text ? offer : null };
     } else if (action === "sent") {
-      if (!["none", "drafted"].includes(state)) {
-        return res.status(409).json({ error: "already marked" });
-      }
-      // Already in the email sequence: a DM now would pitch the same brand twice.
-      if (lead.pushed_at) {
-        return res.status(409).json({ error: "this brand was already handed to the email sequence" });
-      }
+      // Never refused for the day's, week's or month's count: a DM that went
+      // is written down, so the record stays true (sentProblem).
+      const problem = sentProblem(lead);
+      if (problem) return res.status(409).json({ error: problem });
       update = { dm_state: "sent", dm_sent_at: now, dm_sent_by: who };
     } else if (action === "edit_followup") {
       const text = String(req.body?.text ?? "").trim();
@@ -1370,6 +1420,14 @@ export function prospectingRoutes({ queueDmPitch = queueDmBrandForPitch } = {}) 
       // Undoing a mis-click. The pipeline may already have read the send and
       // taken the brand out of the email sequence; it is left out, which is
       // the safe direction to be wrong in.
+      // A brand holding a private link, or already signed up, was written to:
+      // the send is not a mis-click to undo.
+      if (lead.converted_at || ["live", "opened", "claimed"].includes(lead.dm_invite_status)) {
+        return res.status(409).json({
+          error: lead.converted_at ? "This brand has signed up, so the DM stays as sent."
+            : "This brand has a private link. Cancel the link first, then undo.",
+        });
+      }
       update = {
         dm_state: lead.dm_text ? "drafted" : "none",
         dm_sent_at: null, dm_sent_by: null, dm_replied_at: null, dm_followup_sent_at: null,

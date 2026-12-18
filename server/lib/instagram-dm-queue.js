@@ -25,11 +25,23 @@ export const DM_COLUMNS = [
   "is_agency", "intent_posted_at", "dm_priority", "dm_variant", "dm_followup_text",
   "dm_followup_sent_at", "converted_at", "converted_match", "dm_reply_text", "ig_user_id",
   "myshopify_domain", "dm_reasons", "linkable_creator_count", "linkable_creators", "source",
+  // Pillar 4 (migration 052): the offer a draft was written with, the private
+  // link, the call, and what the brand did after it signed up.
+  "id", "dm_offer", "converted_user_id", "dm_declined_at",
+  "dm_invite_url", "dm_invite_created_at", "dm_invite_expires_at", "dm_invite_by", "dm_invite_sent_at",
+  "dm_invite_opened_at", "dm_invite_open_count", "dm_invite_claimed_at", "dm_invite_user_id",
+  "dm_invite_status", "dm_invite_checked_at", "dm_invite_target",
+  "dm_call_offered_at", "dm_call_booked_at", "dm_call_declined_at", "dm_call_marked_by",
+  "dm_progress", "dm_progress_at",
 ].join(",");
 
-// A DM unanswered for this long gets one follow-up.
-export const FOLLOWUP_DAYS = 3;
-const followupCutoff = () => new Date(Date.now() - FOLLOWUP_DAYS * 86_400_000).toISOString();
+// The board: "No reply: one personalised follow-up after 5 to 7 days." A DM
+// unanswered for FOLLOWUP_FROM_DAYS gets its one follow-up; from
+// FOLLOWUP_BY_DAYS it is on its last day and is shown first.
+export const FOLLOWUP_FROM_DAYS = 5;
+export const FOLLOWUP_BY_DAYS = 7;
+const DAY_MS = 86_400_000;
+const followupCutoff = (now = Date.now()) => new Date(new Date(now).getTime() - FOLLOWUP_FROM_DAYS * DAY_MS).toISOString();
 
 import { VERTICALS, NO_VERTICAL } from "./verticals.js";
 
@@ -75,7 +87,32 @@ export const SETTING_DEFAULTS = {
   email_campaign_tier_b: "",
   creator_campaign: "",
   creator_cold_campaign: "",
+  // Pillar 4, "Direct brand acquisition via DMs" (the founder's board, Dec
+  // 2026). How many first DMs a day, a week (Monday to Sunday) and a month.
+  dm_daily_target: 50,
+  dm_weekly_target: 250,
+  dm_monthly_target: 1000,
+  // The first DM and its follow-up say "30 days of complimentary access and
+  // help setting up the first campaign". Off: Federico's earlier template,
+  // which makes no offer.
+  dm_offer_complimentary: false,
+  // A private sign-up link for a brand that answered (lib/brandInvites.js).
+  dm_private_invites: false,
+  // After sign-up: launch help, the day 15 check-in, the day 25 follow-up
+  // (lib/instagram-dm-after.js). Drafted for a person to send.
+  dm_after_signup: false,
+  // The most Claude may cost in a day for those after-sign-up messages.
+  dm_after_ai_usd_per_day: 2,
 };
+
+// The most a person can set, so a typo cannot open a thousand conversations
+// from one Instagram account in a day.
+export const TARGET_LIMITS = {
+  dm_daily_target: [1, 100],
+  dm_weekly_target: [1, 500],
+  dm_monthly_target: [1, 2000],
+};
+export const AFTER_AI_USD_MAX = 20;
 
 const CAMPAIGN_KEYS = ["email_campaign_tier_a", "email_campaign_tier_b", "creator_campaign", "creator_cold_campaign"];
 
@@ -103,6 +140,15 @@ export function settingProblem(key, value) {
     return Number.isInteger(value) && value >= 0 && value <= AUTO_SEND_MAX_PER_DAY
       ? null : `choose a whole number from 0 to ${AUTO_SEND_MAX_PER_DAY}`;
   }
+  if (key in TARGET_LIMITS) {
+    const [min, max] = TARGET_LIMITS[key];
+    return Number.isInteger(value) && value >= min && value <= max
+      ? null : `Choose a whole number from ${min} to ${max.toLocaleString("en-GB")}.`;
+  }
+  if (key === "dm_after_ai_usd_per_day") {
+    return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= AFTER_AI_USD_MAX
+      ? null : `Choose an amount in dollars, up to ${AFTER_AI_USD_MAX}.`;
+  }
   if (typeof value !== typeof SETTING_DEFAULTS[key]) {
     return `${key} must be a ${typeof SETTING_DEFAULTS[key]}`;
   }
@@ -119,6 +165,94 @@ export async function readSettings() {
     if (row.key in SETTING_DEFAULTS) out[row.key] = row.value;
   }
   return out;
+}
+
+// --- outreach targets (the board: 50 a day, 250 a week, 1,000 a month) ------
+//
+// Counted over FIRST DMs, by the moment each was sent (dm_sent_at), in UTC:
+// a day is a UTC day, a week runs Monday to Sunday, a month is the calendar
+// month. Follow-ups, answers and after-sign-up messages are not counted and
+// are never held back. Neither is the record: a DM that was sent is written
+// down whatever the count says (see sentProblem below).
+
+const startOfUtcDay = (now) => { const d = new Date(now); d.setUTCHours(0, 0, 0, 0); return d; };
+const startOfUtcWeek = (now) => {
+  const d = startOfUtcDay(now);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); // Monday = 0
+  return d;
+};
+const startOfUtcMonth = (now) => { const d = startOfUtcDay(now); d.setUTCDate(1); return d; };
+
+const longDay = (d) => new Intl.DateTimeFormat("en-GB", {
+  weekday: "long", day: "numeric", month: "long", timeZone: "UTC",
+}).format(d);
+const count = (n) => Number(n || 0).toLocaleString("en-GB");
+
+const targetOf = (settings, key) => (settingProblem(key, settings?.[key]) ? SETTING_DEFAULTS[key] : settings[key]);
+
+/**
+ * Where the day, the week and the month stand against their targets, and
+ * whether new first DMs are done for now. `sentAts` is every first DM's
+ * dm_sent_at. Pure.
+ */
+export function dmTargets(sentAts, settings = SETTING_DEFAULTS, now = new Date()) {
+  const times = (sentAts || []).filter(Boolean).map((at) => new Date(at).getTime()).filter(Number.isFinite);
+  const since = (from) => times.filter((t) => t >= from.getTime() && t <= new Date(now).getTime()).length;
+  return targetsFromCounts({
+    today: since(startOfUtcDay(now)), week: since(startOfUtcWeek(now)), month: since(startOfUtcMonth(now)),
+  }, settings, now);
+}
+
+/** The same from three counts already made (the cron counts in the query). Pure. */
+export function targetsFromCounts(counts, settings = SETTING_DEFAULTS, now = new Date()) {
+  const day = startOfUtcDay(now);
+  const week = startOfUtcWeek(now);
+  const month = startOfUtcMonth(now);
+  const out = {
+    today: Number(counts?.today) || 0, week: Number(counts?.week) || 0, month: Number(counts?.month) || 0,
+    daily: targetOf(settings, "dm_daily_target"),
+    weekly: targetOf(settings, "dm_weekly_target"),
+    monthly: targetOf(settings, "dm_monthly_target"),
+  };
+  out.line = `Today ${count(out.today)} of ${count(out.daily)} · This week ${count(out.week)} of ${count(out.weekly)} · `
+    + `This month ${count(out.month)} of ${count(out.monthly)}`;
+  // How many more first DMs fit today without going over any of the three.
+  out.remaining = Math.max(0, Math.min(out.daily - out.today, out.weekly - out.week, out.monthly - out.month));
+
+  // The furthest of the limits reached decides when the next ones open.
+  const tomorrow = new Date(day.getTime() + DAY_MS);
+  const nextWeek = new Date(week.getTime() + 7 * DAY_MS);
+  const nextMonth = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 1));
+  const reached = [
+    out.month >= out.monthly && { period: "month", opens: nextMonth, what: `This month's ${count(out.monthly)} DMs are done.` },
+    out.week >= out.weekly && { period: "week", opens: nextWeek, what: `This week's ${count(out.weekly)} DMs are done.` },
+    out.today >= out.daily && { period: "day", opens: tomorrow, what: `Today's ${count(out.daily)} DMs are done.` },
+  ].filter(Boolean).sort((a, b) => b.opens - a.opens)[0];
+  out.done = reached ? reached.period : null;
+  out.opensAt = reached ? reached.opens.toISOString() : null;
+  out.message = reached
+    ? `${reached.what} The next ones open on ${longDay(reached.opens)}. Follow-ups and answers can still go out.`
+    : null;
+  return out;
+}
+
+/**
+ * How many more first messages to write so the rest of today's DMs have one
+ * ready: what is left of the day's room, less the drafts already waiting.
+ * Never more than that, so a day's AI spend is what the target needs. Pure.
+ */
+export const draftsNeeded = (targets, ready = 0) => Math.max(0, (targets?.remaining || 0) - Math.max(0, ready));
+
+/**
+ * Why a first DM cannot be recorded as sent, or null when it can. The targets
+ * are deliberately not asked: a DM that really went is always written down,
+ * whatever the day's count, so the record stays true. Pure.
+ */
+export function sentProblem(lead) {
+  if (!["none", "drafted"].includes(lead?.dm_state || "none")) return "already marked";
+  // Already in the email sequence: a DM now would pitch the same brand twice.
+  if (lead?.pushed_at) return "this brand was already handed to the email sequence";
+  return null;
 }
 
 export function optionsFrom(settings) {
@@ -243,17 +377,35 @@ export const todoOrder = (qy) => qy
 export const emailQueued = (r) => r.decision === "send" && r.status === "routed" && !r.pushed_at
                                   && Boolean(r.contact_email);
 
-// Sent, unanswered, older than FOLLOWUP_DAYS, not followed up yet.
+// Sent, unanswered for FOLLOWUP_FROM_DAYS, not followed up yet. One
+// follow-up, ever: once dm_followup_sent_at is set the brand never comes back.
 export const followupDue = (qy) => qy.eq("dm_state", "sent").is("dm_followup_sent_at", null)
   .lt("dm_sent_at", followupCutoff());
-export const isFollowupDue = (r) => r.dm_state === "sent" && !r.dm_followup_sent_at
-  && r.dm_sent_at && r.dm_sent_at < followupCutoff();
+/** The same rule for one row at a given moment. Pure. */
+export const followupDueAt = (r, now = Date.now()) => r.dm_state === "sent" && !r.dm_followup_sent_at
+  && Boolean(r.dm_sent_at) && new Date(r.dm_sent_at).getTime() < new Date(followupCutoff(now)).getTime();
+// One argument only: it is handed to Array.filter, which passes an index next.
+export const isFollowupDue = (r) => followupDueAt(r);
+/** Day 7 or later with no follow-up: the last day to send it. Pure. */
+export const followupLastDay = (r, now = Date.now()) => followupDueAt(r, now)
+  && new Date(now).getTime() - new Date(r.dm_sent_at).getTime() >= FOLLOWUP_BY_DAYS * DAY_MS;
+
+// A first message written under the other offer setting (dm_offer_complimentary)
+// is stale: it is not sent as it is, and the normal drafting rounds write it
+// again. Nothing is rewritten at the moment the setting changes.
+export const draftIsStale = (r, offer) => Boolean(r?.dm_text) && ["none", "drafted"].includes(r.dm_state || "none")
+  && (r.dm_offer === true) !== (offer === true);
+// No message, or a stale one: the rows the drafting rounds pick up.
+const needsDraft = (qy, offer) => qy.or(offer
+  ? "dm_text.is.null,dm_offer.is.null,dm_offer.eq.false"
+  : "dm_text.is.null,dm_offer.eq.true");
 
 export const shapeDm = (r) => ({
   ...r,
   dm_state: r.dm_state || "none",
   email_queued: emailQueued(r),
   default_language: languageFor(r),
+  followup_last_day: followupLastDay(r),
 });
 
 // Ten at most per batch: each is one model call, and a serverless function has
@@ -264,16 +416,18 @@ const DRAFT_CONCURRENCY = 4;
 // Write the messages for the brands named, or for the next ones in the queue
 // that have none. → { drafted, failed, costUsd }
 export async function draftBatch({ handles = [], language, limit = DRAFT_BATCH, followUp = false } = {}) {
-  const opts = await queueOptions();
+  const settings = await readSettings();
+  const opts = optionsFrom(settings);
+  const offer = settings.dm_offer_complimentary === true;
   const base = supabase.from(TABLE).select(DM_COLUMNS);
-  const size = Math.min(limit, DRAFT_BATCH);
+  const size = Math.max(1, Math.min(limit, DRAFT_BATCH));
   const query = followUp
     ? (handles.length
       ? followupDue(base).in("handle", handles.slice(0, DRAFT_BATCH))
       : followupDue(base.is("dm_followup_text", null)).order("dm_sent_at").limit(size))
     : handles.length
       ? dmOpen(base, opts).in("handle", handles.slice(0, DRAFT_BATCH))
-      : todoOrder(dmOpen(base.is("dm_text", null), opts)).limit(size);
+      : todoOrder(dmOpen(needsDraft(base, offer), opts)).limit(size);
   const { data: leads, error } = await query;
   if (error) throw error;
   if (!leads?.length) return { drafted: [], failed: [], costUsd: 0 };
@@ -287,7 +441,7 @@ export async function draftBatch({ handles = [], language, limit = DRAFT_BATCH, 
     while (queue.length) {
       const lead = queue.shift();
       try {
-        const out = await draftInstagramDm(lead, { language, followUp });
+        const out = await draftInstagramDm(lead, { language, followUp, offer });
         costUsd += out.costUsd;
         const update = followUp
           ? { dm_followup_text: out.message }
@@ -295,6 +449,7 @@ export async function draftBatch({ handles = [], language, limit = DRAFT_BATCH, 
             dm_text: out.message,
             dm_language: out.language,
             dm_variant: out.variant,
+            dm_offer: offer,
             dm_state: "drafted",
             dm_drafted_at: new Date().toISOString(),
           };
@@ -321,15 +476,54 @@ export async function draftBatch({ handles = [], language, limit = DRAFT_BATCH, 
   return { drafted, failed, costUsd: Math.round(costUsd * 10000) / 10000 };
 }
 
+// The targets as they stand now, counted in the database (three counts, so a
+// long month is never cut short by the API's thousand-row page).
+export async function readTargets(settings, now = new Date()) {
+  const sentSince = async (from) => {
+    const { count: n, error } = await supabase.from(TABLE).select("handle", { count: "exact", head: true })
+      .gte("dm_sent_at", from.toISOString());
+    if (error) throw error;
+    return n || 0;
+  };
+  const [today, week, month] = await Promise.all([
+    sentSince(startOfUtcDay(now)), sentSince(startOfUtcWeek(now)), sentSince(startOfUtcMonth(now)),
+  ]);
+  return targetsFromCounts({ today, week, month }, settings, now);
+}
+
+// What the morning cron writes: first messages for what is left of today's
+// target and no more. → the totals, with `needed` and the targets line.
+export async function draftForToday({ budgetMs = 28_000, now = new Date(), deps = {} } = {}) {
+  const settings = await (deps.settings || readSettings)();
+  const opts = optionsFrom(settings);
+  const offer = settings.dm_offer_complimentary === true;
+  const readyCount = deps.readyCount || (async () => {
+    const ready = dmOpen(supabase.from(TABLE).select("handle", { count: "exact", head: true }).not("dm_text", "is", null), opts);
+    const { count: n, error } = await (offer ? ready.eq("dm_offer", true) : ready.or("dm_offer.is.null,dm_offer.eq.false"));
+    if (error) throw error;
+    return n || 0;
+  });
+  const [targets, ready] = await Promise.all([
+    (deps.targets || readTargets)(settings, now), readyCount(),
+  ]);
+  const needed = draftsNeeded(targets, ready);
+  const base = { needed, ready, targets: targets.line };
+  if (!needed) return { drafted: 0, failed: 0, costUsd: 0, batches: 0, ...base };
+  return { ...await (deps.draftAll || draftAllMissing)({ budgetMs, max: needed }), ...base };
+}
+
 // Every brand in the queue without a message, batch after batch, until the
 // time is up. What the morning cron runs, so the queue is ready before anybody
 // opens it. A brand whose draft keeps failing is tried once per batch and does
 // not loop: a batch that writes nothing ends the run.
-export async function draftAllMissing({ budgetMs = 45_000, followUp = false } = {}) {
+//
+// `max` stops it earlier: the morning cron writes only what today's target
+// still needs (draftsNeeded), so a long queue does not cost a long bill.
+export async function draftAllMissing({ budgetMs = 45_000, followUp = false, max = Infinity, batch = draftBatch } = {}) {
   const started = Date.now();
   const totals = { drafted: 0, failed: 0, costUsd: 0, batches: 0 };
-  while (Date.now() - started < budgetMs) {
-    const out = await draftBatch({ followUp });
+  while (Date.now() - started < budgetMs && totals.drafted < max) {
+    const out = await batch({ followUp, limit: Math.min(DRAFT_BATCH, max - totals.drafted) });
     totals.batches += 1;
     totals.drafted += out.drafted.length;
     totals.failed += out.failed.length;

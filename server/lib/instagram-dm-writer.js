@@ -54,7 +54,7 @@ export function languageFor(lead) {
   return (text.match(ITALIAN_WORDS) || []).length >= 3 ? "it" : "en";
 }
 
-const DRAFT_TOOL = {
+export const DRAFT_TOOL = {
   name: "draft_dm",
   description: "Return the finished Instagram message.",
   input_schema: {
@@ -137,6 +137,44 @@ Rules:
   word-for-word translation.
 
 Call draft_dm with the finished body.`;
+
+// The board's first DM ("offering 30 days of complimentary access and strategic
+// support", Pillar 4, Dec 2026). Federico's earlier template forbade any offer,
+// so this is a team setting (dm_offer_complimentary), off until somebody turns
+// it on. With it on, the rules change in this and nothing else: one sentence
+// about the 30 days and the help, the one extra number that sentence needs,
+// and the room for it. "Free trial" stays forbidden: the wording is
+// "complimentary access".
+export const OFFER_DAYS = 30;
+export const OFFER_TARGET_DM_CHARS = 480;
+export const OFFER_MAX_DM_CHARS = 620;
+export const OFFER_SENTENCE = `One short, natural sentence of its own saying
+   that {brand} would get ${OFFER_DAYS} days of complimentary access to Linkable and help
+   setting up its first campaign. Say "complimentary access": never "free
+   trial", "trial" or "free". In Italian: "${OFFER_DAYS} giorni di accesso in omaggio a
+   Linkable", never "prova gratuita".`;
+
+const OFFER_EDITS = [
+  [`5. A blank line, then "Would you be open to giving it a try?"`,
+    `4a. A blank line, then the offer. ${OFFER_SENTENCE}
+5. A blank line, then "Would you be open to giving it a try?"`],
+  [`- Body under ${TARGET_DM_CHARS} characters.`, `- Body under ${OFFER_TARGET_DM_CHARS} characters.`],
+  [`no features, no numbers except ${CREATOR_CLAIM}.`,
+    `no features, no numbers except ${CREATOR_CLAIM} and the ${OFFER_DAYS} days of
+  complimentary access. Nothing else about the offer: no card details, no
+  plan names, no link.`],
+];
+
+const OFFER_SYSTEM = OFFER_EDITS.reduce((text, [from, to]) => {
+  // A rule that moved would leave the offer half-applied: fail loudly instead.
+  if (!text.includes(from)) throw new Error(`instagram-dm-writer: the offer rules no longer fit the prompt ("${from.slice(0, 40)}")`);
+  return text.replace(from, to);
+}, SYSTEM);
+
+/** The writer's rules. With the offer off they are exactly Federico's template. */
+export const systemPrompt = ({ offer = false } = {}) => (offer ? OFFER_SYSTEM : SYSTEM);
+/** The longest body a draft may have before it is refused. */
+export const maxDmChars = (offer = false) => (offer ? OFFER_MAX_DM_CHARS : MAX_DM_CHARS);
 
 // A creator call older than this has usually been filled: the DM queue drops
 // the brand and the DM does not mention the post. Mirrors OLD_CALL_DAYS in
@@ -228,14 +266,18 @@ export function factSheet(lead, { language } = {}) {
 
 // A bare domain counts as a link. An Instagram handle that happens to end in
 // ".shop" does not, hence the lookbehind.
-const URL_RE = /\b(?:https?:\/\/|www\.)\S+|(?<![@\w.-])[\w-][\w.-]*\.(?:com|co\.uk|link|io|it|shop|store)\b\S*/gi;
+export const URL_RE = /\b(?:https?:\/\/|www\.)\S+|(?<![@\w.-])[\w-][\w.-]*\.(?:com|co\.uk|link|io|it|shop|store)\b\S*/gi;
+
+// The offer, as it must appear when the setting is on: the 30 days and the
+// word for it, in either language.
+const OFFER_SAID = new RegExp(`\\b${OFFER_DAYS}\\b[^\\n]*\\b(complimentary|omaggio)\\b|\\b(complimentary|omaggio)\\b[^\\n]*\\b${OFFER_DAYS}\\b`, "i");
 
 // What the model returned, checked before anybody pastes it. A link is refused
 // rather than cut out: one it invents sends a brand to a dead page from our
 // account, and cutting it leaves "more at ." in the sentence. A handle it was
 // not given is refused too, since "@someone posted about you" is a claim, and
 // a false one ends the conversation.
-export function finishDraft(raw, lead) {
+export function finishDraft(raw, lead, { offer = false } = {}) {
   let message = sanitizeStyle(String(raw || "").replace(/[ \t]+\n/g, "\n"));
   message = message.replace(/\n{3,}/g, "\n\n").trim();
   // A signature the model wrote anyway comes off; the real one goes on after.
@@ -246,7 +288,7 @@ export function finishDraft(raw, lead) {
   if (!message) problems.push("empty message");
   const links = message.match(URL_RE);
   if (links) problems.push(`wrote a link: ${links.join(", ")}`);
-  if (message.length > MAX_DM_CHARS) problems.push(`too long (${message.length} characters)`);
+  if (message.length > maxDmChars(offer)) problems.push(`too long (${message.length} characters)`);
   // The pitch is not only affiliate, and the one creator number is ours.
   const affiliate = message.match(/\b(commission\w*|affiliat\w*|provvigion\w*|commission[ei])\b/gi);
   if (affiliate) problems.push(`pitched it as affiliate: ${affiliate.join(", ")}`);
@@ -260,8 +302,16 @@ export function finishDraft(raw, lead) {
   // read as "13" and refused every draft that named her (29 Sep 2026). Which
   // handles may appear at all is checked below.
   const numbers = (message.replace(/@[A-Za-z0-9._]+/g, "").match(/\d[\d.,]*\+?/g) || [])
-    .filter((n) => !/^10[.,]000\+?$/.test(n) && n !== "24" && !theirs.includes(n.replace(/[.,+]+$/, "")));
+    .filter((n) => !/^10[.,]000\+?$/.test(n) && n !== "24" && !theirs.includes(n.replace(/[.,+]+$/, "")))
+    // With the offer on, exactly the 30 days and no other number.
+    .filter((n) => !(offer && n.replace(/[.,]+$/, "") === String(OFFER_DAYS)));
   if (numbers.length) problems.push(`quoted a number other than ${CREATOR_CLAIM}: ${numbers.join(", ")}`);
+
+  if (offer) {
+    const trial = message.match(/\bfree[- ]trial\b|\bprova gratuita\b/gi);
+    if (trial) problems.push(`called it a free trial: ${trial.join(", ")}`);
+    if (!OFFER_SAID.test(message)) problems.push(`left out the ${OFFER_DAYS} days of complimentary access`);
+  }
 
   const allowed = new Set([String(lead.handle).toLowerCase(), ...creatorHandles(lead)]);
   const mentioned = [...message.matchAll(/@([A-Za-z0-9._]+)/g)].map((m) => m[1].replace(/\.$/, "").toLowerCase());
@@ -299,12 +349,31 @@ const FOLLOWUP_INSTRUCTION = [
   "not apologise for following up and do not say \"just checking in\".",
 ].join(" ");
 
-// → { message, language, model, costUsd, styleIssues, variant }
-export async function draftInstagramDm(lead, { language, followUp = false } = {}) {
+const OFFER_FOLLOWUP = [
+  "One of the lines must say, in one short natural sentence, that they would",
+  `get ${OFFER_DAYS} days of complimentary access to Linkable and help setting up their first`,
+  "campaign (\"complimentary access\", never \"free trial\"; in Italian",
+  "\"accesso in omaggio\"). For that you may write four short lines instead of three.",
+].join(" ");
+
+/** The one follow-up's instruction. With the offer off it is today's text. */
+export const followupInstruction = ({ offer = false } = {}) => (offer
+  ? `${FOLLOWUP_INSTRUCTION} ${OFFER_FOLLOWUP}` : FOLLOWUP_INSTRUCTION);
+
+/** What a call cost, in US dollars, from the usage it reports. */
+export function costOf(usage) {
+  const u = usage || {};
+  return ((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25
+          + (u.cache_read_input_tokens || 0) * 0.1) / 1e6 * PRICE.in
+       + (u.output_tokens || 0) / 1e6 * PRICE.out;
+}
+
+// → { message, language, model, costUsd, styleIssues, variant, offer }
+export async function draftInstagramDm(lead, { language, followUp = false, offer = false, ask = claudeMessage } = {}) {
   const lang = LANGUAGES[language] ? language : languageFor(lead);
   const facts = factSheet(lead, { language: lang });
   const extra = followUp
-    ? `${FOLLOWUP_INSTRUCTION}\n\nThe first message:\n"""${String(lead.dm_text || "").trim()}"""`
+    ? `${followupInstruction({ offer })}\n\nThe first message:\n"""${String(lead.dm_text || "").trim()}"""`
     : "";
 
   // Two attempts: the second only when the first broke a rule we check in
@@ -312,9 +381,9 @@ export async function draftInstagramDm(lead, { language, followUp = false } = {}
   let last;
   let cost = 0;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await claudeMessage({
+    const res = await ask({
       model: DM_MODEL,
-      system: cachedSystem(SYSTEM),
+      system: cachedSystem(systemPrompt({ offer })),
       maxTokens: 600,
       temperature: null, // rejected by claude-sonnet-5
       tools: [DRAFT_TOOL],
@@ -324,13 +393,10 @@ export async function draftInstagramDm(lead, { language, followUp = false } = {}
         content: `Facts about the brand:\n\n${facts}\n\n${extra ? `${extra}\n\n` : ""}Write the DM.`,
       }],
     });
-    const u = res.usage || {};
-    cost += ((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25
-             + (u.cache_read_input_tokens || 0) * 0.1) / 1e6 * PRICE.in
-          + (u.output_tokens || 0) / 1e6 * PRICE.out;
+    cost += costOf(res.usage);
 
     const call = res.toolCalls.find((t) => t.name === "draft_dm");
-    last = finishDraft(call?.input?.message, lead);
+    last = finishDraft(call?.input?.message, lead, { offer });
     if (!last.problems.length) break;
   }
 
@@ -341,6 +407,7 @@ export async function draftInstagramDm(lead, { language, followUp = false } = {}
     // A follow-up is a reply in the same conversation: no second signature.
     message: followUp ? last.message : `${withGreetingGap(last.message)}\n\n${signature()}`,
     variant: followUp ? null : DM_VARIANT,
+    offer,
     language: lang,
     model: DM_MODEL,
     costUsd: Math.round(cost * 10000) / 10000,

@@ -89,6 +89,37 @@ async function noteDelivery(body, signed, secrets) {
     .then(() => {}, () => {});
 }
 
+/**
+ * What a delivered message changes on its lead, or null. Pure.
+ *
+ * An echo of a first DM is recorded as sent whatever the day's, week's or
+ * month's count says: it went, so the record says so (the targets only decide
+ * what the page offers next, never what is written down).
+ */
+export function messageUpdate(lead, m) {
+  const state = lead.dm_state || "none";
+  if (m.direction === "in" && ["sent", "replied"].includes(state)) {
+    return { dm_state: "replied", dm_replied_at: lead.dm_replied_at || m.at, dm_reply_text: m.text };
+  }
+  if (m.direction === "out" && ["none", "drafted"].includes(state) && !lead.pushed_at) {
+    // Sent from the Instagram app without pressing "Mark sent".
+    return { dm_state: "sent", dm_sent_at: m.at, dm_sent_by: "instagram" };
+  }
+  // Our message carrying the brand's private link: the link was sent.
+  if (m.direction === "out" && lead.dm_invite_url && !lead.dm_invite_sent_at
+      && String(m.text || "").includes(lead.dm_invite_url)) {
+    return { dm_invite_sent_at: m.at };
+  }
+  // A later message to a brand that has not answered is its one follow-up,
+  // unless the conversation has moved on (a private link, a sign-up).
+  if (m.direction === "out" && state === "sent" && !lead.dm_followup_sent_at
+      && !lead.dm_invite_created_at && !lead.converted_at
+      && lead.dm_sent_at && new Date(m.at) - new Date(lead.dm_sent_at) > 12 * 3600 * 1000) {
+    return { dm_followup_sent_at: m.at };
+  }
+  return null;
+}
+
 export async function recordMessage(m) {
   const lead = await leadFor(m.igsid);
   const { error } = await supabase.from("prospector_dm_messages").upsert({
@@ -98,17 +129,7 @@ export async function recordMessage(m) {
   if (error) throw error;
   if (!lead) return { matched: false };
 
-  const state = lead.dm_state || "none";
-  let update = null;
-  if (m.direction === "in" && ["sent", "replied"].includes(state)) {
-    update = { dm_state: "replied", dm_replied_at: lead.dm_replied_at || m.at, dm_reply_text: m.text };
-  } else if (m.direction === "out" && ["none", "drafted"].includes(state) && !lead.pushed_at) {
-    // Sent from the Instagram app without pressing "Mark sent".
-    update = { dm_state: "sent", dm_sent_at: m.at, dm_sent_by: "instagram" };
-  } else if (m.direction === "out" && state === "sent" && !lead.dm_followup_sent_at
-             && lead.dm_sent_at && new Date(m.at) - new Date(lead.dm_sent_at) > 12 * 3600 * 1000) {
-    update = { dm_followup_sent_at: m.at };
-  }
+  const update = messageUpdate(lead, m);
   if (update) await supabase.from(TABLE).update(update).eq("handle", lead.handle);
   // Sent from the app counts as DM sent: the brand goes to Pitch for
   // creators too (main app QA 145). It never fails the delivery.
