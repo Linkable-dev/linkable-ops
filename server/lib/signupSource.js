@@ -13,9 +13,13 @@
 //   app_store     installed from the Shopify App Store (signup_source, or
 //                 arrived from admin.shopify.com / apps.shopify.com with no
 //                 pitch behind it)
+//   team_invite   a brand's teammate: she joined through a team invite link
+//                 (/auth/team/…) or is in brand_members. Tested first, because
+//                 she did not sign up a brand of her own
 //   creator_pitch a brand that signed up from a creator's pitch: the main app
 //                 writes utm_source creator_pitch (utm_content is the pitch),
-//                 over any tag, so it is tested before the rest of the visit
+//                 over any tag, so it is tested before the rest of the visit;
+//                 a first visit on a pitch link (/p/<token>) counts the same
 //   chatgpt       utm_source chatgpt.com (ChatGPT search adds it) or a
 //                 chatgpt.com / openai referrer
 //   newsletter    utm_source newsletter: a link in one of our newsletters
@@ -39,7 +43,7 @@
 // matched loosely ("chatgpt.co" was seen once).
 
 export const SIGNUP_SOURCE_KEYS = [
-  "app_store", "creator_pitch", "chatgpt", "newsletter", "outreach", "email", "instagram", "tiktok", "google",
+  "app_store", "team_invite", "creator_pitch", "chatgpt", "newsletter", "outreach", "email", "instagram", "tiktok", "google",
   "website", "other", "direct", "referral", "brand_invite", "unknown",
 ];
 
@@ -59,8 +63,10 @@ export function signupSourceJoin(schema, u = "u") {
   const utm = `LOWER(COALESCE(sa.utm_source, ''))`;
   const inApp = `LOWER(COALESCE(sa.in_app, ''))`;
   const host = HOST("sa.referrer");
+  const path = `COALESCE(sa.landing_path, '')`;
   const visit = `CASE
-      WHEN ${utm} = 'creator_pitch' THEN 'creator_pitch'
+      WHEN ${path} LIKE '/auth/team/%' THEN 'team_invite'
+      WHEN ${utm} = 'creator_pitch' OR ${path} LIKE '/p/%' THEN 'creator_pitch'
       WHEN ${host} IN ('admin.shopify.com', 'apps.shopify.com') THEN 'app_store'
       WHEN ${utm} LIKE '%chatgpt%' OR ${host} LIKE '%chatgpt.com' OR ${host} LIKE '%openai.com' THEN 'chatgpt'
       WHEN ${utm} = 'newsletter' THEN 'newsletter'
@@ -75,6 +81,8 @@ export function signupSourceJoin(schema, u = "u") {
       ELSE 'direct'
     END`;
   const visitDetail = `CONCAT_WS(' · ',
+      CASE WHEN ${path} LIKE '/auth/team/%' THEN 'Team invite link'
+           WHEN ${path} LIKE '/p/%' THEN 'Pitch link' END,
       NULLIF(CONCAT_WS(' / ', NULLIF(sa.utm_source, ''), NULLIF(sa.utm_medium, ''), NULLIF(sa.utm_campaign, '')), ''),
       NULLIF(${host}, ''),
       NULLIF(sa.in_app, ''))`;
@@ -82,15 +90,24 @@ export function signupSourceJoin(schema, u = "u") {
        LEFT JOIN LATERAL (
          SELECT CASE
                   WHEN ${u}.signup_source = 'app_store' THEN 'app_store'
+                  ${teamCase(has, u, "'team_invite'")}
                   WHEN sa.user_id IS NOT NULL THEN ${visit}
                   ELSE ${madeByUsCase(has, u, "'unknown'")}
                 END AS source,
                 CASE
                   WHEN ${u}.signup_source = 'app_store' THEN 'Shopify App Store'
+                  ${teamCase(has, u, "'Added to a brand team'")}
                   WHEN sa.user_id IS NOT NULL THEN NULLIF(${visitDetail}, '')
                   ELSE ${madeByUsDetail(has, u)}
                 END AS source_detail
        ) src ON true`;
+}
+
+// A teammate a brand added (brand_members). Empty where the target lacks the table.
+function teamCase(has, u, value) {
+  return has.brandMembers
+    ? `WHEN ${u}.id IN (SELECT user_id FROM brand_members) THEN ${value}`
+    : "";
 }
 
 // Not correlated on purpose: `x IN (SELECT …)` runs once as a hashed set,
@@ -102,6 +119,8 @@ function madeByUsCase(has, u, fallback) {
   if (has.referrals) arms.push(`WHEN ${u}.id IN (SELECT referee_user_id FROM referrals WHERE referee_user_id IS NOT NULL) THEN 'referral'`);
   if (has.externalCreatorInvites) arms.push(`WHEN LOWER(${u}.email) IN (SELECT LOWER(email) FROM external_creator_invites WHERE email IS NOT NULL) THEN 'brand_invite'`);
   arms.push(`WHEN ${u}.signup_source = 'app_store' THEN 'app_store'`);
+  const team = teamCase(has, u, "'team_invite'");
+  if (team) arms.unshift(team);
   return `CASE ${arms.join(" ")} ELSE ${fallback} END`;
 }
 
@@ -111,6 +130,8 @@ function madeByUsDetail(has, u) {
   if (has.referrals) arms.push(`WHEN ${u}.id IN (SELECT referee_user_id FROM referrals WHERE referee_user_id IS NOT NULL) THEN 'Referred by a creator'`);
   if (has.externalCreatorInvites) arms.push(`WHEN LOWER(${u}.email) IN (SELECT LOWER(email) FROM external_creator_invites WHERE email IS NOT NULL) THEN 'Invited by a brand by email'`);
   arms.push(`WHEN ${u}.signup_source = 'app_store' THEN 'Shopify App Store'`);
+  const team = teamCase(has, u, "'Added to a brand team'");
+  if (team) arms.unshift(team);
   return `CASE ${arms.join(" ")} ELSE NULL END`;
 }
 

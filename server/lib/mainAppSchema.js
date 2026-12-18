@@ -23,6 +23,8 @@
 //   sourcingCandidates sourcing_candidates, Autopilot recruiting
 //   referrals          referrals, creator-to-creator referrals
 //   externalCreatorInvites external_creator_invites, brands' email invites
+//   brandMembers       brand_members, people a brand added to its team
+//   pitches            pitches + pitch_brands, creators' pitches to brands
 //   reviewFlags        creator_review_flags, creators flagged for a look after
 //                      repeated deadline pauses (QA 233)
 import { cloudSqlQuery, currentDbTarget } from "./cloudsql.js";
@@ -50,14 +52,16 @@ const PROBE_SQL = `SELECT
   ${tbl("sourcing_candidates")} AS sourcing_candidates,
   ${tbl("referrals")} AS referrals,
   ${tbl("external_creator_invites")} AS external_creator_invites,
-  ${tbl("creator_review_flags")} AS review_flags`;
+  ${tbl("creator_review_flags")} AS review_flags,
+  ${tbl("brand_members")} AS brand_members,
+  (${col("pitches", "token")} AND ${tbl("pitch_brands")}) AS pitches`;
 
 const NOTHING = Object.freeze({
   appSubscriptions: false, cardBilling: false, billingInvoices: false, invoiceRetries: false,
   shopProducts: false, isCampaign: false, payoutHolds: false, creatorFeeCharges: false,
   connectIssues: false, inviteLinks: false,
   signupAttributions: false, sourcingCandidates: false, referrals: false, externalCreatorInvites: false,
-  reviewFlags: false,
+  reviewFlags: false, brandMembers: false, pitches: false,
 });
 
 export async function mainAppSchema(target = currentDbTarget()) {
@@ -83,6 +87,8 @@ export async function mainAppSchema(target = currentDbTarget()) {
       referrals: r.referrals === true,
       externalCreatorInvites: r.external_creator_invites === true,
       reviewFlags: r.review_flags === true,
+      brandMembers: r.brand_members === true,
+      pitches: r.pitches === true,
     });
   } catch (err) {
     // A failed probe answers "nothing new", so callers run the old SQL. Not
