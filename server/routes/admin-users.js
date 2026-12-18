@@ -763,39 +763,43 @@ const brandFilters = (hasAppSubs, card = false) => ({
   }),
 });
 
-// A brand row with no store name yet is not always a mystery:
-//   team_of        a teammate another brand added (brand_members): the name of
-//                  that brand. She has no brand of her own, so the row is her
-//                  seat on theirs.
-//   pitched_as     a brand that came in on a creator's pitch and has not set up
-//                  her store: the name the creators pitched her under, from the
-//                  pitch link she first landed on, else a pitch sent to her
-//                  address.
-// Both are worked out only for rows whose store name is empty, and each needs
-// its tables on the target (mainAppSchema), else it reads NULL.
+// Team members (brand_members, main app brand teams) are not brands: a person
+// a brand invited signs in as a brand user but has no brand of her own, so the
+// list leaves her out and shows her on her brand's row instead (`team`, the
+// members' emails and roles). Searching a member's email finds her brand.
+// Someone with her own brand who also sits on another team keeps her own row.
+const NOT_A_TEAM_SEAT = `NOT (b.id IS NULL AND u.id IN (SELECT user_id FROM brand_members))`;
+
+function teamSelect(schema) {
+  return `${schema.brandMembers ? "tmm.members" : "NULL::json"} AS team,`;
+}
+
+function teamJoin(schema) {
+  if (!schema.brandMembers) return "";
+  return `LEFT JOIN LATERAL (
+         SELECT json_agg(json_build_object('user_id', mu.id, 'email', mu.email, 'role', m.role)
+                         ORDER BY m.created) AS members
+           FROM brand_members m
+           JOIN users mu ON mu.id = m.user_id AND mu.deleted = ${USER_ACTIVE}
+          WHERE m.brand_id = b.id
+       ) tmm ON true`;
+}
+
+// A brand that came in on a creator's pitch and has not set up her store has
+// no store name, but we know the name the creators pitched her under: from the
+// pitch link she first landed on, else a pitch sent to her address. Worked out
+// only for rows whose store name is empty; needs pitches + pitch_brands on the
+// target (mainAppSchema), else it reads NULL.
 function unnamedSelect(schema) {
-  return `${schema.brandMembers ? "tm.store_name" : "NULL"} AS team_of,
-            ${schema.pitches ? "pb.name" : "NULL"} AS pitched_as,`;
+  return `${schema.pitches ? "pb.name" : "NULL"} AS pitched_as,`;
 }
 
 function unnamedJoins(schema) {
-  const joins = [];
-  if (schema.brandMembers) {
-    joins.push(`LEFT JOIN LATERAL (
-         SELECT NULLIF(tb.store_name, '') AS store_name
-           FROM brand_members m
-           JOIN brands tb ON tb.id = m.brand_id
-          WHERE m.user_id = u.id
-            AND COALESCE(b.store_name, '') = ''
-          ORDER BY m.created DESC
-          LIMIT 1
-       ) tm ON true`);
-  }
-  if (schema.pitches) {
-    const fromLink = schema.signupAttributions
-      ? `p.token = SUBSTRING(COALESCE(sa.landing_path, '') FROM '^/p/([^/?#]+)') OR`
-      : "";
-    joins.push(`LEFT JOIN LATERAL (
+  if (!schema.pitches) return "";
+  const fromLink = schema.signupAttributions
+    ? `p.token = SUBSTRING(COALESCE(sa.landing_path, '') FROM '^/p/([^/?#]+)') OR`
+    : "";
+  return `LEFT JOIN LATERAL (
          SELECT NULLIF(pbr.name, '') AS name
            FROM pitches p
            JOIN pitch_brands pbr ON pbr.id = p.pitch_brand_id
@@ -805,19 +809,13 @@ function unnamedJoins(schema) {
                  OR LOWER(p.contact_email) = LOWER(u.email))
           ORDER BY p.sent_at DESC NULLS LAST
           LIMIT 1
-       ) pb ON true`);
-  }
-  return joins.join("\n       ");
+       ) pb ON true`;
 }
 
 async function listBrands(query) {
   const { q = "", limit = "50", offset = "0" } = query;
   const params = [Number(limit) || 50, Number(offset) || 0];
   let where = `u.role = ${ROLE_BRAND} AND u.deleted = ${USER_ACTIVE}`;
-  if (q) {
-    params.push(`%${q}%`);
-    where += ` AND (u.email ILIKE $3 OR b.store_name ILIKE $3 OR b.store_website ILIKE $3 OR b.first_name ILIKE $3 OR b.last_name ILIKE $3)`;
-  }
 
   // Pull the brand's authoritative Shopify subscription from app_subscriptions
   // when the table exists on this target. Prefer an ACTIVE row, else the most
@@ -826,6 +824,14 @@ async function listBrands(query) {
   // Card plans (provider 'stripe') where the target has card billing.
   const schema = { ...(await mainAppSchema()), appSubscriptions: hasAppSubs };
   const card = hasAppSubs && schema.cardBilling;
+  if (schema.brandMembers) where += ` AND ${NOT_A_TEAM_SEAT}`;
+  if (q) {
+    params.push(`%${q}%`);
+    const memberMatch = schema.brandMembers
+      ? ` OR b.id IN (SELECT m.brand_id FROM brand_members m JOIN users mu ON mu.id = m.user_id WHERE mu.email ILIKE $3)`
+      : "";
+    where += ` AND (u.email ILIKE $3 OR b.store_name ILIKE $3 OR b.store_website ILIKE $3 OR b.first_name ILIKE $3 OR b.last_name ILIKE $3${memberMatch})`;
+  }
   // What the app does now with a trial that has no card behind it (row 227).
   const cardTrialOn = await cardTrialSwitchOn();
   for (const cond of filterConditions(parseColumnFilters(query), brandFilters(hasAppSubs, card), params)) {
@@ -888,6 +894,7 @@ async function listBrands(query) {
             src.source,
             src.source_detail,
             ${unnamedSelect(schema)}
+            ${teamSelect(schema)}
             COALESCE(camp.n, 0)::int    AS active_campaigns,
             COALESCE(prom.n, 0)::int    AS active_promoters,
             COALESCE(lk.clicks, 0)::int AS total_clicks,
@@ -935,6 +942,7 @@ async function listBrands(query) {
        ${subJoin}
        ${signupSourceJoin(schema)}
        ${unnamedJoins(schema)}
+       ${teamJoin(schema)}
        WHERE ${where}
        ORDER BY ${orderBy}
        LIMIT $1 OFFSET $2`,

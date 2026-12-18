@@ -19,8 +19,11 @@ export const SIGNUP_SOURCE_LABELS = {
   unknown: "Not recorded",
 };
 
-// Options for the column filter, in the order an operator scans them.
+// Options for the column filter, in the order an operator scans them. Not
+// team_invite: team members are not rows in the Brands list (they show on
+// their brand's row), so filtering by it would always come back empty.
 export const SIGNUP_SOURCE_OPTIONS = Object.entries(SIGNUP_SOURCE_LABELS)
+  .filter(([value]) => value !== "team_invite")
   .map(([value, label]) => ({ value, label }));
 
 export function signupSourceLabel(key) {
