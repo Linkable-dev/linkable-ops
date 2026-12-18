@@ -911,6 +911,15 @@ function renderUserCell(key, row, ctx) {
               {row.store_website}
             </div>
           )}
+          {/* People the brand added to its team: not brands, so not rows. */}
+          {row.team?.length > 0 && (
+            <div
+              title={row.team.map((m) => `${m.email} (${m.role})`).join("\n")}
+              style={{ fontSize: 11, color: theme.textMuted, fontWeight: 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            >
+              Team: {row.team.map((m) => m.email).join(", ")}
+            </div>
+          )}
         </div>
       );
     case "owner_name":
@@ -1605,15 +1614,11 @@ function SourceCell({ row, theme }) {
   );
 }
 
-// A brand row with no store name yet. The server says what we still know:
-// team_of = she is a teammate on that brand (no brand of her own), pitched_as
-// = the name creators pitched her under before she set up her store.
+// A brand row with no store name yet. pitched_as = the name creators pitched
+// her under before she set up her store.
 function UnnamedBrand({ row }) {
   const { theme } = useTheme();
   const muted = { color: theme.textMuted, fontStyle: "italic" };
-  if (row.team_of) {
-    return <span title="Added to this brand's team, not a brand of her own">{row.team_of} <span style={muted}>· team member</span></span>;
-  }
   if (row.pitched_as) {
     return <span title="Store not set up yet: the name creators pitched this brand under">{row.pitched_as} <span style={muted}>· store not set up</span></span>;
   }
