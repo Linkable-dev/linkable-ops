@@ -15,6 +15,7 @@ import { supabase } from "./supabase.js";
 import { mendVariables, refusal } from "./outreach-quality.js";
 import { NAMES_SEQUENCE, brandSignupLink, namesEligible, namesVariables } from "./outreach-names.js";
 import { MATCHES_SEQUENCE, loadCreatorPool, matchesCopy, matchesEligible, matchesVariables, pickCreators } from "./outreach-matches.js";
+import { BRAND_ACQUISITION_SEQUENCE, BRAND_ACQUISITION_STEPS, acquisitionCopy, linkPieces, plainLinks } from "./brand-acquisition-copy.js";
 
 const TABLE = "prospector_outbox";
 // One row per email, with what happened to it. Kept for analysis.
@@ -270,6 +271,17 @@ export const SEQUENCES = {
   },
   [PARTNER_SEQUENCE]: { audience: "creator", steps: PARTNER_STEPS },
   [ACQUISITION_SEQUENCE]: { audience: "creator", steps: ACQUISITION_STEPS },
+  // The Brand Acquisition Sequence (lib/brand-acquisition-copy.js): six
+  // emails over 30 days to brands creators pitched through Linkable.
+  //   labelledLinks   - its links are words ("[here](https://...)"); no other
+  //                     wording is read for them, so none renders differently.
+  //   separateThreads - each email is a conversation of its own, not a reply
+  //                     under the first.
+  //   founderLed      - a reply is never answered by the reply agent: it
+  //                     goes to the founder with a suggested answer.
+  [BRAND_ACQUISITION_SEQUENCE]: {
+    audience: "brand", steps: BRAND_ACQUISITION_STEPS, labelledLinks: true, separateThreads: true, founderLed: true,
+  },
 };
 
 // Italian and Spanish, for brands and creators in Italy and Spain. The worker
@@ -409,7 +421,9 @@ export function compose(row, stepIndex) {
     ? namesVariables({ ...row, variables: mended })
     : row.sequence === MATCHES_SEQUENCE
       ? matchesCopy({ ...row, variables: mended }, brandSignupLink(row, "brand_matches"))
-      : mended;
+      : row.sequence === BRAND_ACQUISITION_SEQUENCE
+        ? acquisitionCopy({ ...row, variables: mended })
+        : mended;
   const body = fill(step.body.join("\n\n"), variables);
   let subject;
   let missing = body.missing;
@@ -428,7 +442,11 @@ export function compose(row, stepIndex) {
   // Who is writing and how to stop it, under the sign-off. Supplied by the
   // worker, which knows the company details; optional.
   const footer = String(variables.footer || "").trim();
-  return { subject, text: footer ? `${body.text}\n\n${footer}` : body.text };
+  const text = footer ? `${body.text}\n\n${footer}` : body.text;
+  // Links written as words: `text` is what a person reads where links do not
+  // show (the word, then the address), `marked` is what the HTML is made from.
+  if (sequence.labelledLinks) return { subject, text: plainLinks(text), marked: text };
+  return { subject, text };
 }
 
 // Emails go out on working days. A step that would land on a weekend waits
@@ -485,13 +503,22 @@ function lineHtml(line) {
   return out + escapeHtml(line.slice(last));
 }
 
+/** A line whose links are words: "[here](https://...)" becomes the word
+ *  "here" as the link. The rest of the line is read as any other. */
+function labelledLineHtml(line) {
+  return linkPieces(line).map((piece) => (piece.url
+    ? `<a href="${escapeHtml(piece.url)}">${escapeHtml(piece.label)}</a>`
+    : lineHtml(piece.text))).join("");
+}
+
 /**
  * The plain text as the simplest HTML there is: paragraphs, line breaks and
  * links, nothing styled. A line that is only a link, under a sentence, makes
  * that sentence the link ("Saw your post about @brand." opens the post). Any
  * other link shows as its short address. Pure.
  */
-export function asHtml(text) {
+export function asHtml(text, { labelled = false } = {}) {
+  const line = labelled ? labelledLineHtml : lineHtml;
   const paragraphs = String(text || "").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   return paragraphs.map((paragraph) => {
     const lines = paragraph.split("\n").map((l) => l.trim());
@@ -503,7 +530,7 @@ export function asHtml(text) {
         out.push(`<a href="${escapeHtml(next)}">${escapeHtml(words)}</a>${escapeHtml(end)}`);
         i += 1;
       } else {
-        out.push(lineHtml(lines[i]));
+        out.push(line(lines[i]));
       }
     }
     return `<p style="margin:0 0 1em">${out.join("<br>")}</p>`;
@@ -522,7 +549,8 @@ export function buildMessage(row, stepIndex, composed) {
     "List-Unsubscribe": `<${unsubscribe}>, <mailto:unsubscribe@linkable.link?subject=Unsubscribe>`,
     "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
   };
-  if (stepIndex > 0 && earlier.length) {
+  // A wording whose emails each start their own conversation is not threaded.
+  if (stepIndex > 0 && earlier.length && !SEQUENCES[row.sequence]?.separateThreads) {
     headers["In-Reply-To"] = earlier[earlier.length - 1];
     headers.References = earlier.join(" ");
   }
@@ -541,7 +569,7 @@ export function buildMessage(row, stepIndex, composed) {
       text: composed.text,
       // The same words, with links as words: a bare address is rewritten by
       // some mail programs into several lines of tracking link.
-      html: asHtml(composed.text),
+      html: composed.marked ? asHtml(composed.marked, { labelled: true }) : asHtml(composed.text),
       headers,
     },
   };
@@ -625,12 +653,22 @@ export const PARTNER_LANE = { hours: [10, 12, 14, 16], ceiling: 140, starts: 40,
 // to the hour: three emails a person, 25 new people a day at most by its own
 // setting (creator-acquisition.js), so about 75 emails a day at full pace.
 export const ACQUISITION_LANE = { hours: [9, 11, 13, 15], ceiling: 100, starts: 30, key: "direct_send_last_acquisition_round" };
-// A lane is one wording that goes in its own rounds of the creator mailbox.
+// The Brand Acquisition Sequence has rounds of its own in the brand mailbox,
+// at ten to the hour: six emails a brand, so it can neither use up the other
+// brand emails' day nor be held back by them. `starts` is only the most this
+// lane lets through; how many brands start in a day is the team's setting
+// (brand_acquisition_new_per_day, passed to sendDue as `starts`).
+export const BRAND_ACQUISITION_LANE = { hours: [9, 11, 13, 15], ceiling: 60, starts: 40, key: "direct_send_last_brand_acquisition_round" };
+// A lane is one wording that goes in its own rounds of its mailbox.
 export const LANES = {
   partner: { sequence: PARTNER_SEQUENCE, ...PARTNER_LANE },
   acquisition: { sequence: ACQUISITION_SEQUENCE, ...ACQUISITION_LANE },
+  brand_acquisition: { sequence: BRAND_ACQUISITION_SEQUENCE, ...BRAND_ACQUISITION_LANE },
 };
 const LANE_SEQUENCES = Object.values(LANES).map((l) => l.sequence);
+// The lanes whose people are asked to open a creator account: an opt-out of
+// theirs is written to the app's own list too (tellAppOptOut).
+const APP_TOLD_SEQUENCES = [PARTNER_SEQUENCE, ACQUISITION_SEQUENCE];
 
 export function runsLeft(now = new Date(), hours = RUN_HOURS) {
   const hour = new Date(now).getUTCHours();
@@ -726,10 +764,13 @@ export async function standing(now = new Date()) {
   // The partners' lane: its own count of today, in the creator mailbox.
   const partner = { mailbox: MAILBOXES.creator, sent_today: 0, started_today: 0, allowed_new: PARTNER_LANE.starts };
   const acquisition = { mailbox: MAILBOXES.creator, sent_today: 0, started_today: 0, allowed_new: ACQUISITION_LANE.starts };
+  const brandAcquisition = { mailbox: MAILBOXES.brand, sent_today: 0, started_today: 0, allowed_new: BRAND_ACQUISITION_LANE.starts };
   for (const row of data || []) {
     const a = out[row.audience];
     if (!a) continue;
-    const today_s = row.sequence === PARTNER_SEQUENCE ? partner : row.sequence === ACQUISITION_SEQUENCE ? acquisition : a;
+    const today_s = row.sequence === PARTNER_SEQUENCE ? partner
+      : row.sequence === ACQUISITION_SEQUENCE ? acquisition
+        : row.sequence === BRAND_ACQUISITION_SEQUENCE ? brandAcquisition : a;
     if (row.last_sent_at >= today) today_s.sent_today += 1;
     if (row.first_sent_at >= today) today_s.started_today += 1;
     if (row.last_sent_at >= since) a.people += 1;
@@ -744,6 +785,7 @@ export async function standing(now = new Date()) {
   // Not enumerable: everything that walks the mailboxes sees the two it knew.
   Object.defineProperty(out, "partner", { value: partner, enumerable: false });
   Object.defineProperty(out, "acquisition", { value: acquisition, enumerable: false });
+  Object.defineProperty(out, "brand_acquisition", { value: brandAcquisition, enumerable: false });
   return out;
 }
 
@@ -849,7 +891,7 @@ export async function assignMatches(rows, { now = new Date(), dryRun = false, po
   return assigned;
 }
 
-export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null, hold = new Set(), wait = new Set(), lane = "main" } = {}) {
+export async function sendDue({ limit = 40, now = new Date(), dryRun = false, paused = false, send = deliver, gapMs = 600, random = Math.random, anyDay = false, pool = null, hold = new Set(), wait = new Set(), lane = "main", starts = null } = {}) {
   const own = LANES[lane] || null;
   const out = { due: 0, sent: 0, stopped: 0, failed: 0, held: 0, dry_run: dryRun, log: [] };
   if (paused) return { ...out, paused: true };
@@ -921,7 +963,10 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
     if (!dryRun) await update(row.id, { status: "skipped", stop_reason: why });
   }
 
-  const picked = own ? choosePartnerLane(sendable, state[lane], now, limit, own) : choose(sendable, state, now, limit);
+  // `starts`: the most new people this lane may start today, when a team
+  // setting says so; never more than the lane's own number.
+  const laneState = own && starts != null ? { ...state[lane], allowed_new: Math.max(0, Math.min(Number(starts) || 0, own.starts)) } : state[lane];
+  const picked = own ? choosePartnerLane(sendable, laneState, now, limit, own) : choose(sendable, state, now, limit);
   out.held += picked.held;
 
   // Times per mailbox, so each one's emails are evenly apart whatever the
@@ -987,7 +1032,7 @@ export async function sendDue({ limit = 40, now = new Date(), dryRun = false, pa
 
 /** An email that is timed but has not left yet is called back: nobody who
  *  has just answered or unsubscribed should get the next one anyway. */
-async function callBack(row) {
+export async function callBack(row) {
   const pending = (row.thread || []).filter((t) => t.resend_id && t.at > new Date().toISOString());
   for (const t of pending) {
     await fetch(`${RESEND_API_URL}/${t.resend_id}/cancel`, {
@@ -1001,11 +1046,27 @@ async function callBack(row) {
 // ------------------------------------------------------------ what comes back --
 
 /**
+ * What happens to a reply, decided from the row alone: whether the reply
+ * agent answers it (`willAnswer`) or the founder gets it (`toFounder`). A
+ * founder-led wording (the Brand Acquisition Sequence) is never answered by
+ * the reply agent, whatever `reply_auto` says. Pure.
+ */
+export function replyPlan(row, { optOut = false, hasAnswer = false, hasFounder = false } = {}) {
+  const stopped = ["unsubscribed", "bounced"].includes(row?.status);
+  const founderLed = !!SEQUENCES[row?.sequence]?.founderLed;
+  return {
+    stopped, founderLed,
+    willAnswer: !founderLed && hasAnswer && !optOut && !stopped,
+    toFounder: founderLed && hasFounder && !optOut && !stopped,
+  };
+}
+
+/**
  * Somebody wrote back. Their sequence stops, their words are kept, and the
  * message is passed on to the mailbox it was sent from so a person can answer
  * it there. Returns null when the sender is not one of ours.
  */
-export async function onReply({ fromEmail, subject, text, messageId = null, optOut = false, send = deliver, answer = null }) {
+export async function onReply({ fromEmail, subject, text, messageId = null, optOut = false, send = deliver, answer = null, founder = null }) {
   if (!fromEmail) return null;
   const { data } = await supabase.from(TABLE).select("*").ilike("to_email", fromEmail).limit(1);
   const row = data?.[0];
@@ -1017,9 +1078,8 @@ export async function onReply({ fromEmail, subject, text, messageId = null, optO
   }
   await callBack(row);
   const now = new Date().toISOString();
-  const stopped = ["unsubscribed", "bounced"].includes(row.status);
+  const { stopped, willAnswer, toFounder } = replyPlan(row, { optOut, hasAnswer: !!answer, hasFounder: !!founder });
   const conversation = [...(row.conversation || []), { from: "them", at: now, subject: subject || "", text: String(text || "").slice(0, 8000), message_id: messageId }];
-  const willAnswer = !!answer && !optOut && !stopped;
   await update(row.id, {
     conversation,
     ...(stopped ? {} : {
@@ -1041,6 +1101,14 @@ export async function onReply({ fromEmail, subject, text, messageId = null, optO
     // which also tells the mailbox what it did.
     const done = await answer({ ...row, conversation, status: "replied" });
     return { id: row.id, status: "replied", answered: done.action, intent: done.intent, forwarded: !!done.noted };
+  }
+  // Founder-led: the reply, the exchange and a suggested answer go to the
+  // founder (lib/brand-acquisition.js). Nothing is sent to the person. If
+  // that fails, the reply goes to the mailbox below like any other.
+  if (toFounder) {
+    const done = await founder({ ...row, conversation, status: "replied" })
+      .catch((err) => { console.error("passing a reply to the founder failed:", err.message); return null; });
+    if (done?.noted) return { id: row.id, status: "replied", founder_led: true, intent: done.intent, forwarded: true };
   }
   const mailbox = MAILBOXES[row.audience];
   const forwarded = await send({
@@ -1079,7 +1147,7 @@ const APP_OPT_OUT_SOURCE = { opt_out_link: "unsubscribe_link", opt_out_reply: "r
  * (pillar 2), who is asked to open an account too. Never fails the caller.
  */
 export async function tellAppOptOut(row, why, { query } = {}) {
-  if (!LANE_SEQUENCES.includes(row?.sequence) || !row.to_email || !APP_OPT_OUT_SOURCE[why]) return false;
+  if (!APP_TOLD_SEQUENCES.includes(row?.sequence) || !row.to_email || !APP_OPT_OUT_SOURCE[why]) return false;
   const what = row.sequence === PARTNER_SEQUENCE ? "creator partner invitation" : "creator outreach";
   try {
     const run = query || (await import("./cloudsql.js")).cloudSqlQuery;

@@ -242,7 +242,7 @@ async function readBrandFacts(query) {
 
 // The brands whose sign-up carries the newsletter's tag, or whose address is
 // one of `emails` (the readers who clicked), with what they did since.
-async function readSignups(emails, query) {
+export async function readSignups(emails, query) {
   const { mainAppSchema } = await import("./mainAppSchema.js");
   const schema = await mainAppSchema("prod");
   const tag = schema.signupAttributions ? "sa.utm_source, sa.utm_campaign" : "NULL::text AS utm_source, NULL::text AS utm_campaign";

@@ -38,6 +38,7 @@ function getPageInfo(pathname) {
     return { title: "Brands", subtitle: "Email" };
   }
   if (pathname.startsWith("/gtm/brand-newsletter")) return { title: "Brand newsletter", subtitle: "One email to brands every Thursday, from what the website published" };
+  if (pathname.startsWith("/gtm/brand-acquisition")) return { title: "Brand acquisition", subtitle: "Six emails over 30 days to brands creators pitched" };
   if (pathname.startsWith("/gtm/brand-matching")) return { title: "Brand matching numbers", subtitle: "How brand matching is doing, against the brief" };
   if (pathname.startsWith("/gtm/creator-outreach")) return { title: "Creator outreach", subtitle: "Creators written to about Pitch, three emails over eight days" };
   if (pathname.startsWith("/gtm/partners")) return { title: "Strategic partners", subtitle: "People who teach creators, invited to Pitch Pro" };

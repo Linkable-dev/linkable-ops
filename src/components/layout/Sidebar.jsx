@@ -341,6 +341,8 @@ export default function Sidebar() {
             {navItem("/gtm/partners", "Strategic partners", path.startsWith("/gtm/partners"), creatorsIcon)}
             {/* UGC creators and micro-influencers written to about Pitch (pillar 2). */}
             {navItem("/gtm/creator-outreach", "Creator outreach", path.startsWith("/gtm/creator-outreach"), creatorsIcon)}
+            {/* Six emails over 30 days to brands creators pitched. */}
+            {navItem("/gtm/brand-acquisition", "Brand acquisition", path.startsWith("/gtm/brand-acquisition"), brandsIcon)}
             {/* The brand matching brief's KPIs, read from the main app. */}
             {navItem("/gtm/brand-matching", "Brand matching numbers", path.startsWith("/gtm/brand-matching"), brandsIcon)}
             {/* The weekly email to brands: Thursday's edition, its readers, its numbers. */}

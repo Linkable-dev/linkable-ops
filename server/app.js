@@ -7,6 +7,7 @@ import { adminUsersRoutes } from "./routes/admin-users.js";
 import { switchesRoutes } from "./routes/switches.js";
 import { strategicPartnersRoutes } from "./routes/strategic-partners.js";
 import { creatorAcquisitionRoutes } from "./routes/creator-acquisition.js";
+import { brandAcquisitionRoutes } from "./routes/brand-acquisition.js";
 import { brandMatchingNumbersRoutes } from "./routes/brand-matching-numbers.js";
 import { brandNewsletterRoutes, brandNewsletterPublicRoutes, newsletterCors, updatesFeedCors } from "./routes/brand-newsletter.js";
 import { helpBotRoutes } from "./routes/help-bot.js";
@@ -119,6 +120,8 @@ app.use("/api/switches", dbTargetMiddleware, requireOpsAdmin, switchesRoutes());
 app.use("/api/strategic-partners", dbTargetMiddleware, requireOpsAdmin, strategicPartnersRoutes());
 // Automated creator outreach (pillar 2): creators found, scored and written to.
 app.use("/api/creator-acquisition", dbTargetMiddleware, requireOpsAdmin, creatorAcquisitionRoutes());
+// The Brand Acquisition Sequence: six emails to brands creators pitched.
+app.use("/api/brand-acquisition", dbTargetMiddleware, requireOpsAdmin, brandAcquisitionRoutes());
 // Brand matching numbers: the brief's KPIs, read from the main app. Read-only.
 app.use("/api/brand-matching-numbers", dbTargetMiddleware, requireOpsAdmin, brandMatchingNumbersRoutes());
 // The weekly Brand Newsletter: the edition, its readers, the updates, the numbers.

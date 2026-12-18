@@ -293,7 +293,8 @@ test("a person in Italy or Spain gets every step in their language, on the same 
       // Italian or Spanish brand never gets it.
       // Strategic partners are in the UK and the US only.
       // So is the automated creator outreach (pillar 2).
-      if (key === "brand_names" || key === "brand_matches" || key === "creator_partner" || key === "creator_acquisition") continue;
+      // The Brand Acquisition Sequence is Federico's wording, in English only.
+      if (key === "brand_names" || key === "brand_matches" || key === "creator_partner" || key === "creator_acquisition" || key === "brand_acquisition") continue;
       const local = LOCAL_SEQUENCES[lang][key];
       assert.equal(local.audience, english.audience, `${lang} ${key}`);
       assert.deepEqual(local.steps.map((x) => x.afterDays), english.steps.map((x) => x.afterDays), `${lang} ${key} days`);
