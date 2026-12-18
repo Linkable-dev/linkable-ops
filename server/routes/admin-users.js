@@ -763,6 +763,53 @@ const brandFilters = (hasAppSubs, card = false) => ({
   }),
 });
 
+// A brand row with no store name yet is not always a mystery:
+//   team_of        a teammate another brand added (brand_members): the name of
+//                  that brand. She has no brand of her own, so the row is her
+//                  seat on theirs.
+//   pitched_as     a brand that came in on a creator's pitch and has not set up
+//                  her store: the name the creators pitched her under, from the
+//                  pitch link she first landed on, else a pitch sent to her
+//                  address.
+// Both are worked out only for rows whose store name is empty, and each needs
+// its tables on the target (mainAppSchema), else it reads NULL.
+function unnamedSelect(schema) {
+  return `${schema.brandMembers ? "tm.store_name" : "NULL"} AS team_of,
+            ${schema.pitches ? "pb.name" : "NULL"} AS pitched_as,`;
+}
+
+function unnamedJoins(schema) {
+  const joins = [];
+  if (schema.brandMembers) {
+    joins.push(`LEFT JOIN LATERAL (
+         SELECT NULLIF(tb.store_name, '') AS store_name
+           FROM brand_members m
+           JOIN brands tb ON tb.id = m.brand_id
+          WHERE m.user_id = u.id
+            AND COALESCE(b.store_name, '') = ''
+          ORDER BY m.created DESC
+          LIMIT 1
+       ) tm ON true`);
+  }
+  if (schema.pitches) {
+    const fromLink = schema.signupAttributions
+      ? `p.token = SUBSTRING(COALESCE(sa.landing_path, '') FROM '^/p/([^/?#]+)') OR`
+      : "";
+    joins.push(`LEFT JOIN LATERAL (
+         SELECT NULLIF(pbr.name, '') AS name
+           FROM pitches p
+           JOIN pitch_brands pbr ON pbr.id = p.pitch_brand_id
+          WHERE COALESCE(b.store_name, '') = ''
+            AND (${fromLink}
+                 LOWER(p.sent_to) = LOWER(u.email)
+                 OR LOWER(p.contact_email) = LOWER(u.email))
+          ORDER BY p.sent_at DESC NULLS LAST
+          LIMIT 1
+       ) pb ON true`);
+  }
+  return joins.join("\n       ");
+}
+
 async function listBrands(query) {
   const { q = "", limit = "50", offset = "0" } = query;
   const params = [Number(limit) || 50, Number(offset) || 0];
@@ -840,6 +887,7 @@ async function listBrands(query) {
             sig.last_sign_in,
             src.source,
             src.source_detail,
+            ${unnamedSelect(schema)}
             COALESCE(camp.n, 0)::int    AS active_campaigns,
             COALESCE(prom.n, 0)::int    AS active_promoters,
             COALESCE(lk.clicks, 0)::int AS total_clicks,
@@ -886,6 +934,7 @@ async function listBrands(query) {
        ) rev ON true
        ${subJoin}
        ${signupSourceJoin(schema)}
+       ${unnamedJoins(schema)}
        WHERE ${where}
        ORDER BY ${orderBy}
        LIMIT $1 OFFSET $2`,

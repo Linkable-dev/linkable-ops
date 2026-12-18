@@ -2,6 +2,7 @@
 // live in server/lib/signupSource.js; keep the two lists in step.
 export const SIGNUP_SOURCE_LABELS = {
   creator_pitch: "Creator pitch",
+  team_invite: "Team invite",
   chatgpt: "ChatGPT",
   google: "Google",
   website: "Website",

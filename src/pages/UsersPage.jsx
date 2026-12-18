@@ -899,7 +899,7 @@ function renderUserCell(key, row, ctx) {
         <div style={{ minWidth: 0, fontSize: 13, fontWeight: 500, color: theme.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%" }}>
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              <BrandLink userId={row.user_id}>{row.store_name || <span style={{ color: theme.textMuted, fontStyle: "italic" }}>(unnamed)</span>}</BrandLink>
+              <BrandLink userId={row.user_id}>{row.store_name || <UnnamedBrand row={row} />}</BrandLink>
             </span>
             {/* brands.hidden — kept out of Discover / the campaign feed by ops.
                 Mirrors the HIDDEN pill in ManageBrandModal so the state is
@@ -1603,6 +1603,21 @@ function SourceCell({ row, theme }) {
       {unknown ? "not recorded" : sourceText(row)}
     </div>
   );
+}
+
+// A brand row with no store name yet. The server says what we still know:
+// team_of = she is a teammate on that brand (no brand of her own), pitched_as
+// = the name creators pitched her under before she set up her store.
+function UnnamedBrand({ row }) {
+  const { theme } = useTheme();
+  const muted = { color: theme.textMuted, fontStyle: "italic" };
+  if (row.team_of) {
+    return <span title="Added to this brand's team, not a brand of her own">{row.team_of} <span style={muted}>· team member</span></span>;
+  }
+  if (row.pitched_as) {
+    return <span title="Store not set up yet: the name creators pitched this brand under">{row.pitched_as} <span style={muted}>· store not set up</span></span>;
+  }
+  return <span style={muted}>(unnamed)</span>;
 }
 
 function HiddenPill({ title = "Hidden from the marketplace (Discover, campaign feed, public campaign list). Not deleted — change under Manage → Marketplace visibility." }) {
