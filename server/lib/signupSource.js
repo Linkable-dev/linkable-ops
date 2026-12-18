@@ -18,6 +18,8 @@
 //                 over any tag, so it is tested before the rest of the visit
 //   chatgpt       utm_source chatgpt.com (ChatGPT search adds it) or a
 //                 chatgpt.com / openai referrer
+//   newsletter    utm_source newsletter: a link in one of our newsletters
+//                 (the weekly brand edition from ops, the creators' from the app)
 //   outreach      utm_source outreach (our own emails), or an account made for
 //                 a creator by Autopilot recruiting (sourcing_candidates)
 //   email         go.linkable.link: the click-tracking redirect in our emails
@@ -37,7 +39,7 @@
 // matched loosely ("chatgpt.co" was seen once).
 
 export const SIGNUP_SOURCE_KEYS = [
-  "app_store", "creator_pitch", "chatgpt", "outreach", "email", "instagram", "tiktok", "google",
+  "app_store", "creator_pitch", "chatgpt", "newsletter", "outreach", "email", "instagram", "tiktok", "google",
   "website", "other", "direct", "referral", "brand_invite", "unknown",
 ];
 
@@ -61,6 +63,7 @@ export function signupSourceJoin(schema, u = "u") {
       WHEN ${utm} = 'creator_pitch' THEN 'creator_pitch'
       WHEN ${host} IN ('admin.shopify.com', 'apps.shopify.com') THEN 'app_store'
       WHEN ${utm} LIKE '%chatgpt%' OR ${host} LIKE '%chatgpt.com' OR ${host} LIKE '%openai.com' THEN 'chatgpt'
+      WHEN ${utm} = 'newsletter' THEN 'newsletter'
       WHEN ${utm} = 'outreach' THEN 'outreach'
       WHEN ${host} = 'go.linkable.link' THEN 'email'
       WHEN ${utm} IN ('ig', 'instagram') OR ${inApp} = 'instagram' OR ${host} LIKE '%instagram.com' THEN 'instagram'

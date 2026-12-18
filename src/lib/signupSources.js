@@ -5,6 +5,7 @@ export const SIGNUP_SOURCE_LABELS = {
   chatgpt: "ChatGPT",
   google: "Google",
   website: "Website",
+  newsletter: "Newsletter",
   outreach: "Outreach",
   email: "Email link",
   instagram: "Instagram",

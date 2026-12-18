@@ -194,7 +194,7 @@ export async function loadBrandFacts() {
 // or a card plan billed by Stripe), not a test charge, not still inside a
 // trial. A card plan's trial is Stripe's (stripe_status trialing). A trial
 // without a card the app does not count (trial_not_counted) is none.
-function planState(b) {
+export function planState(b) {
   const card = /^stripe_/.test(b.account_id || "");
   const inTrial = card
     ? b.sub_stripe_status === "trialing"

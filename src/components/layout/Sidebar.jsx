@@ -343,6 +343,8 @@ export default function Sidebar() {
             {navItem("/gtm/creator-outreach", "Creator outreach", path.startsWith("/gtm/creator-outreach"), creatorsIcon)}
             {/* The brand matching brief's KPIs, read from the main app. */}
             {navItem("/gtm/brand-matching", "Brand matching numbers", path.startsWith("/gtm/brand-matching"), brandsIcon)}
+            {/* The weekly email to brands: Thursday's edition, its readers, its numbers. */}
+            {navItem("/gtm/brand-newsletter", "Brand newsletter", path.startsWith("/gtm/brand-newsletter"), brandsIcon)}
             {navItem("/blog", "Blog", path.startsWith("/blog"), blogIcon)}
           </div>
         )}
