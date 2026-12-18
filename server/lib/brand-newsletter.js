@@ -244,6 +244,7 @@ async function readBrandFacts(query) {
 // one of `emails` (the readers who clicked), with what they did since.
 export async function readSignups(emails, query) {
   const { mainAppSchema } = await import("./mainAppSchema.js");
+  const { notTeamSeatSql } = await import("./mainAppSql.js");
   const schema = await mainAppSchema("prod");
   const tag = schema.signupAttributions ? "sa.utm_source, sa.utm_campaign" : "NULL::text AS utm_source, NULL::text AS utm_campaign";
   const join = schema.signupAttributions ? "LEFT JOIN signup_attributions sa ON sa.user_id = u.id" : "";
@@ -257,7 +258,8 @@ export async function readSignups(emails, query) {
            (SELECT MIN(pr.activated_at) FROM products pr WHERE pr.user_id = u.id) AS first_campaign_at,
            ${paid} AS paid_since
       FROM users u ${join}
-     WHERE u.role = 2 AND (${tagged} LOWER(TRIM(u.email)) = ANY($1::text[]))`, [emails]);
+     WHERE u.role = 2 AND (${tagged} LOWER(TRIM(u.email)) = ANY($1::text[]))
+       AND ${notTeamSeatSql(schema)}`, [emails]);
   return rows;
 }
 

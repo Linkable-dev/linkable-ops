@@ -9,6 +9,8 @@
 
 import { cloudSqlQuery, runWithDbTarget } from "./cloudsql.js";
 import { supabase } from "./supabase.js";
+import { mainAppSchema } from "./mainAppSchema.js";
+import { notTeamSeatSql } from "./mainAppSql.js";
 
 const TABLE = "prospector_leads";
 
@@ -100,10 +102,12 @@ export async function refreshConversions() {
   if (!open.length) return { checked: 0, converted: [] };
 
   const earliest = open.reduce((m, l) => (l.dm_sent_at < m ? l.dm_sent_at : m), open[0].dm_sent_at);
+  // A teammate a brand invited is not a new brand, so not a conversion.
+  const schema = await mainAppSchema("prod");
   const { rows: signups } = await runWithDbTarget("prod", () => cloudSqlQuery(`
     SELECT u.id::text AS user_id, u.email, u.shopify_shop, u.shopify_storefront, b.store_website, u.created
     FROM users u LEFT JOIN brands b ON b.user_id = u.id
-    WHERE u.role = 2 AND u.created >= $1`, [earliest]));
+    WHERE u.role = 2 AND u.created >= $1 AND ${notTeamSeatSql(schema)}`, [earliest]));
 
   const converted = [];
   for (const change of planConversions(leads, signups)) {

@@ -129,3 +129,11 @@ export function formatMoney(amount, currency = "USD") {
     return `${cur} ${n}`;
   }
 }
+
+// A person a brand invited to its team (main app brand_members) signs in as a
+// brand user but has no brand of her own: she is a seat on another brand, not
+// a sign up. True for everyone else, and for everyone where the target lacks
+// brand_members. Someone with her own brand who also sits on a team counts.
+export const notTeamSeatSql = (schema, u = "u") => schema?.brandMembers
+  ? `(${u}.id NOT IN (SELECT user_id FROM brand_members) OR EXISTS (SELECT 1 FROM brands own WHERE own.user_id = ${u}.id))`
+  : "true";
