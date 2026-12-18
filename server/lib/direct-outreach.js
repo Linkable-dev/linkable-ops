@@ -547,7 +547,8 @@ export function buildMessage(row, stepIndex, composed) {
   };
 }
 
-async function deliver(payload) {
+/** One email to the mail service. Also what the brand newsletter sends with. */
+export async function deliver(payload) {
   if (!process.env.RESEND_API_KEY) return { ok: false, error: "the mail service key is not set" };
   try {
     const res = await fetch(RESEND_API_URL, {

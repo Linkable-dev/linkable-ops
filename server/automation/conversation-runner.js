@@ -37,6 +37,7 @@ import { cancelPendingTouches } from "./sequencer.js";
 
 import { sandboxRecipient } from "../lib/outbound-sandbox.js";
 import { onReply as directReply, onStop as directStop, onEmailEvent as directEmailEvent, passOn } from "../lib/direct-outreach.js";
+import { onNewsletterEvent as newsletterEmailEvent } from "../lib/brand-newsletter.js";
 import { onPartnerFeedback } from "../lib/partner-feedback.js";
 import { answerPerson } from "../lib/outreach-answers.js";
 import { readSettings as readTeamSettings } from "../lib/instagram-dm-queue.js";
@@ -718,6 +719,10 @@ export async function handleResendStatusEvent(payload) {
   // Our own sender keeps a record of every email it sends.
   await directEmailEvent({ resendId, type: payload.type, data })
     .catch((e) => console.error("direct-outreach email event failed:", e.message));
+
+  // The weekly brand newsletter keeps its own (null when the email is not one of its).
+  await newsletterEmailEvent({ resendId, type: payload.type, data })
+    .catch((e) => console.error("brand-newsletter email event failed:", e.message));
 
   if (recipientEmail && (payload.type === "email.bounced" || payload.type === "email.complained")) {
     await directStop({ email: recipientEmail, reason: payload.type === "email.bounced" ? "bounce" : "complaint" })

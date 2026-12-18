@@ -8,6 +8,7 @@ import { switchesRoutes } from "./routes/switches.js";
 import { strategicPartnersRoutes } from "./routes/strategic-partners.js";
 import { creatorAcquisitionRoutes } from "./routes/creator-acquisition.js";
 import { brandMatchingNumbersRoutes } from "./routes/brand-matching-numbers.js";
+import { brandNewsletterRoutes, brandNewsletterPublicRoutes, newsletterCors } from "./routes/brand-newsletter.js";
 import { helpBotRoutes } from "./routes/help-bot.js";
 import { authRoutes, requireOpsAdmin } from "./routes/auth.js";
 import { conversationsRoutes, conversationsWebhookRoutes } from "./routes/conversations.js";
@@ -44,6 +45,10 @@ import { dbTargetMiddleware } from "./middleware/dbTarget.js";
 // api/index.js exports it as a serverless handler. Neither knows anything the
 // other does not.
 const app = express();
+
+// The website's newsletter sign-up form posts here from another origin, so
+// it gets its own rule, before the one below answers the browser's check.
+app.use("/api/newsletter/subscribe", newsletterCors);
 
 // The browser origins are local-only; on Vercel the UI is served from the same
 // origin, so a permissive default costs nothing and an absent one breaks dev.
@@ -89,6 +94,9 @@ app.all("/api/out/unsubscribe", async (req, res) => {
   }
   res.type("text/plain").send("You are unsubscribed. We won't email you again.");
 });
+// The brand newsletter's sign-up form and unsubscribe link. Public for the
+// same reason: each can only add or stop one address's newsletter.
+app.use("/api/newsletter", brandNewsletterPublicRoutes());
 // Cron — secured by the CRON_SECRET bearer token.
 app.use("/api/cron", cronRoutes());
 // Meta calls this, so no admin auth; every POST is signature-checked inside.
@@ -111,6 +119,8 @@ app.use("/api/strategic-partners", dbTargetMiddleware, requireOpsAdmin, strategi
 app.use("/api/creator-acquisition", dbTargetMiddleware, requireOpsAdmin, creatorAcquisitionRoutes());
 // Brand matching numbers: the brief's KPIs, read from the main app. Read-only.
 app.use("/api/brand-matching-numbers", dbTargetMiddleware, requireOpsAdmin, brandMatchingNumbersRoutes());
+// The weekly Brand Newsletter: the edition, its readers, the updates, the numbers.
+app.use("/api/brand-newsletter", dbTargetMiddleware, requireOpsAdmin, brandNewsletterRoutes());
 // Linkable Help, the main app's help bubble: usage, cost, unanswered questions.
 app.use("/api/help-bot", dbTargetMiddleware, requireOpsAdmin, helpBotRoutes());
 // Creator recruiting, watched from here now that the brand app does not show it.

@@ -30,6 +30,7 @@ import { refreshBalance } from "../lib/gtm-balance.js";
 import { readSettings as readTeamSettings } from "../lib/instagram-dm-queue.js";
 import { sendDue as sendDirectOutreach, trackOutcomes, claimRound, PARTNER_LANE, ACQUISITION_LANE } from "../lib/direct-outreach.js";
 import { runPipeline as runCreatorAcquisition } from "../lib/creator-acquisition.js";
+import { prepareEdition as prepareNewsletter, sendApproved as sendNewsletter } from "../lib/brand-newsletter.js";
 import { findFounders, moveToFounders, founderHolds } from "../lib/founder-address.js";
 import { collectNames, submitNames } from "../lib/founder-names.js";
 import { answerPending } from "../lib/outreach-answers.js";
@@ -255,6 +256,36 @@ export function cronRoutes() {
       res.json(result);
     } catch (err) {
       console.error("/cron/creator-acquisition-outreach error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The weekly Brand Newsletter (lib/brand-newsletter.js). Tuesday morning:
+  // the list is brought up to date and Thursday's edition is written for a
+  // person to approve. Wednesday and Thursday the same call only brings the
+  // list up to date. Does nothing while `brand_newsletter` is off. It never
+  // sends. ?dry=1 says what it would do and writes nothing.
+  router.get("/brand-newsletter-prepare", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      const dryRun = req.query.dry === "1" || req.query.dry === "true";
+      res.json(await prepareNewsletter({ dryRun }));
+    } catch (err) {
+      console.error("/cron/brand-newsletter-prepare error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Thursdays, every five minutes: the approved edition, a batch at a time.
+  // Nothing leaves unless the switch is on and a person approved the edition.
+  // ?dry=1 lists who would get it and sends nothing.
+  router.get("/brand-newsletter-send", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      const dryRun = req.query.dry === "1" || req.query.dry === "true";
+      res.json(await sendNewsletter({ dryRun }));
+    } catch (err) {
+      console.error("/cron/brand-newsletter-send error:", err);
       res.status(500).json({ error: err.message });
     }
   });

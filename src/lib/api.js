@@ -200,6 +200,25 @@ export const api = {
   rejectCreatorAcquisitionCandidate: (id) =>
     request(`/creator-acquisition/candidates/${id}/reject`, { method: "POST", body: "{}" }),
   runCreatorAcquisition: () => request("/creator-acquisition/run", { method: "POST", body: "{}" }),
+  // The weekly Brand Newsletter: the edition, its readers, the updates, the numbers.
+  getBrandNewsletter: (as = "unregistered") => request(`/brand-newsletter?${new URLSearchParams({ as })}`),
+  saveBrandNewsletterSetting: (key, value) =>
+    request("/brand-newsletter/settings", { method: "POST", body: JSON.stringify({ key, value }) }),
+  draftBrandNewsletter: () => request("/brand-newsletter/editions/prepare", { method: "POST", body: "{}" }),
+  saveBrandNewsletterEdition: (id, body) =>
+    request(`/brand-newsletter/editions/${id}`, { method: "POST", body: JSON.stringify(body) }),
+  approveBrandNewsletterEdition: (id) => request(`/brand-newsletter/editions/${id}/approve`, { method: "POST", body: "{}" }),
+  unapproveBrandNewsletterEdition: (id) => request(`/brand-newsletter/editions/${id}/unapprove`, { method: "POST", body: "{}" }),
+  skipBrandNewsletterEdition: (id) => request(`/brand-newsletter/editions/${id}/skip`, { method: "POST", body: "{}" }),
+  testBrandNewsletterEdition: (id, as) =>
+    request(`/brand-newsletter/editions/${id}/test`, { method: "POST", body: JSON.stringify({ as }) }),
+  getBrandNewsletterSubscribers: ({ page = 1, status = "", source = "", q = "" } = {}) =>
+    request(`/brand-newsletter/subscribers?${new URLSearchParams({ page, status, source, q })}`),
+  removeBrandNewsletterSubscriber: (id) => request(`/brand-newsletter/subscribers/${id}/remove`, { method: "POST", body: "{}" }),
+  getProductUpdates: () => request("/brand-newsletter/updates"),
+  saveProductUpdate: (id, body) =>
+    request(id ? `/brand-newsletter/updates/${id}` : "/brand-newsletter/updates", { method: "POST", body: JSON.stringify(body) }),
+  deleteProductUpdate: (id) => request(`/brand-newsletter/updates/${id}/delete`, { method: "POST", body: "{}" }),
   // Brand matching numbers: the brief's KPIs over the last 7, 30 or 90 days.
   getBrandMatchingNumbers: (days = 30) => request(`/brand-matching-numbers?${new URLSearchParams({ days })}`),
   getPartnerPlacements: ({ limit = 10, offset = 0 } = {}) =>
