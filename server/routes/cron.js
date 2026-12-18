@@ -23,7 +23,8 @@ import { enforceInboxHealth } from "../lib/deliverability.js";
 import { sendMorningBrief } from "../lib/morning-brief.js";
 import { loadRules, selectTargets } from "../lib/auto-nudge.js";
 import { buildAlerts, loadDismissals, sendBrandNudge } from "./insights.js";
-import { draftAllMissing } from "../lib/instagram-dm-queue.js";
+import { draftAllMissing, draftForToday } from "../lib/instagram-dm-queue.js";
+import { runAfter as runInstagramDmAfter } from "../lib/instagram-dm-after.js";
 import { refreshInstagramToken } from "../lib/instagram-graph.js";
 import { classifyMissing } from "../lib/lead-classifier.js";
 import { refreshBalance } from "../lib/gtm-balance.js";
@@ -158,23 +159,42 @@ export function cronRoutes() {
     }
   });
 
-  // Writes the Instagram DM for every brand in the queue that has none, after
-  // the prospector's 9am run has added the day's brands. Sonnet, about $0.004
-  // a message; a brand is drafted once, so a day costs what it found.
+  // Writes the Instagram DMs today's target still needs (the board: 50 a
+  // day), after the prospector's 9am run has added the day's brands, and no
+  // more than that: a long queue used to be written whole. Sonnet, about
+  // $0.004 a message, so a day of 50 first DMs is about $0.20, and as much
+  // again at most for their follow-ups.
   router.get("/instagram-drafts", async (req, res) => {
     if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
     try {
       // Classify first, so no message is written for an agency; then first
-      // messages, then follow-ups for DMs unanswered for three days. Budgets
+      // messages, then follow-ups for DMs unanswered for five days. Budgets
       // add up to under the sixty seconds a serverless function gets.
       // The replies token is renewed here too, once a week (instagram-graph.js).
       const token = await refreshInstagramToken().catch((e) => ({ error: e.message }));
       const classified = await classifyMissing({ limit: 40 }).catch((e) => ({ error: e.message }));
-      const drafted = await draftAllMissing({ budgetMs: 28_000 });
+      const drafted = await draftForToday({ budgetMs: 28_000 });
       const followUps = await draftAllMissing({ budgetMs: 12_000, followUp: true });
       res.json({ token, classified, drafted, followUps });
     } catch (err) {
       console.error("/cron/instagram-drafts error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // After a brand answers a DM (lib/instagram-dm-after.js): how far its
+  // private link got, who signed up and what they did since, which step is
+  // due, and a few of the missing messages written for a person to send.
+  // Nothing is ever sent to a brand from here. Does nothing while both
+  // `dm_private_invites` and `dm_after_signup` are off. ?dry=1 lists what it
+  // would do, asks Claude nothing and writes nothing.
+  router.get("/instagram-dm-after", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      const dryRun = req.query.dry === "1" || req.query.dry === "true";
+      res.json(await runInstagramDmAfter({ dryRun }));
+    } catch (err) {
+      console.error("/cron/instagram-dm-after error:", err);
       res.status(500).json({ error: err.message });
     }
   });

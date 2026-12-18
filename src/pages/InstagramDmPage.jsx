@@ -8,6 +8,9 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { FindBrands, HelpList, HelpTip, ListPager, MultiPicker, SortPicker, Stat, Tag } from "../components/gtm/QueueParts";
 import { countedOptions, useRowsThatFit, useWide } from "../components/gtm/queueHooks";
 import { AddToPitchButton } from "../components/gtm/AddToPitchButton";
+import { useConfirm } from "../components/ui/ConfirmDialog";
+import { InvitePanel, LinksEnding, PillarResults, SignedUpRow, TeamSwitches } from "../components/gtm/InstagramPillar4";
+import { draftIsStale, firstDmsOpen } from "../components/gtm/dmPillarText";
 
 /**
  * Instagram DMs to brands: the page drafts, a person sends.
@@ -32,7 +35,8 @@ const VIEWS = [
   { value: "sent", label: "Sent", count: "sent" },
   { value: "skipped", label: "Skipped", count: "skipped" },
   { value: "agencies", label: "Not brands", count: "agencies" },
-  { value: "results", label: "Results", count: "converted", suffix: " signed up" },
+  { value: "signedup", label: "Signed up", count: "signedup" },
+  { value: "results", label: "Results" },
 ];
 
 // Keyword search surfaces calls from years ago. Past this they are shown as
@@ -41,19 +45,20 @@ const VIEWS = [
 const oldCall = (lead) => Boolean(lead.intent_posted_at)
   && (Date.now() - new Date(lead.intent_posted_at).getTime()) / 86_400_000 > 14;
 
-// Instagram throttles an account that opens too many new conversations in a
-// day; well before that, a burst of identical-looking DMs reads as spam.
-const DAILY_SOFT_CAP = 40;
+// How many first DMs a day, a week and a month comes from the server (the
+// team's targets, the founder's board: 50, 250 and 1,000).
 
 // What the "?" beside the title says.
 const INSTAGRAM_HELP = [
   ["What this is", "Brands to DM on Instagram. Instagram does not let software start a conversation, so a person sends each one; the message is already written."],
   ["How to send", "Open a brand on the left, read their post, then Copy and open DM. Paste it in the conversation that opens, send, and press Mark sent, next. Keys: c copy and open, s mark sent, j/k move."],
   ["Changing the message", "Edit the text directly, Rewrite for a new draft, or switch language with the In Italiano / In English button."],
-  ["The tabs", "To send is the queue. Follow up lists DMs unanswered for three days, with a follow-up written. Sent, Skipped and Not brands (agencies, platforms, creators) hold the rest; Results shows replies and signups."],
+  ["The tabs", "To send is the queue. Follow up lists DMs unanswered for five days, with the one follow-up written; from day seven a brand is marked Last day. Sent holds the brands written to, and is where a private link is made. Signed up lists the brands that registered, with the one next message that is due. Skipped and Not brands (agencies, platforms, creators) hold the rest; Results shows the whole path from first DM to paying brand."],
+  ["Private links", "On a brand in Sent: Make private link, then Copy message and open DM, send it in Instagram and press Link sent. The link gives 30 days of complimentary access with no card, works once and lasts 30 days. The page says when it was opened and when they signed up."],
+  ["After sign-up", "Help them launch (two days in, and once more at day seven, while no campaign is live), the day 15 check-in with an optional 20-minute call, and the day 25 follow-up. One call per brand, ever. Every message is sent by a person."],
   ["Filters", "Found any way, verticals and the order are only for you. The row marked For the whole team changes the queue for everybody."],
   ["Find new brands", "Searches Instagram for brands asking for creators now, instead of at the next scheduled run. Once every half hour; it is the same search as on Email."],
-  ["Limits", `Keep to about ${DAILY_SOFT_CAP} new DMs a day from one account. A brand DMed here is never emailed.`],
+  ["Limits", "The targets are 50 first DMs a day, 250 a week and 1,000 a month unless the team changed them. When one is reached, new first DMs wait until the next day, week or month; follow-ups and answers are never held back. A brand DMed here is never emailed."],
 ];
 
 const ago = (iso) => {
@@ -85,6 +90,7 @@ export default function InstagramDmPage() {
   const [selected, setSelected] = useState(null);
   const [drafting, setDrafting] = useState(null); // { done, failed } while writing
   const [savingSetting, setSavingSetting] = useState(false);
+  const { ask, dialog } = useConfirm();
   // One person's working filter ("today I'm doing beauty"), remembered in this
   // browser. The team settings below decide what is in the queue at all.
   const [verticals, setVerticals] = useState(() => {
@@ -117,7 +123,9 @@ export default function InstagramDmPage() {
   // Measured once the filter bar is there: before it loads the list sits
   // higher than it will, and the page came out a few rows too long.
   const fitted = useRowsThatFit(listTop, queueView ? ROW_PX.queue : ROW_PX.rows, Boolean(meta), `${view}:${wide}`);
-  const pageSize = !wide && queueView ? 8 : fitted;
+  // A signed-up brand's row carries its progress and its next message, so it
+  // is several times the height the measurement assumes.
+  const pageSize = view === "signedup" ? 10 : !wide && queueView ? 8 : fitted;
   useEffect(() => { setPage(0); }, [view, verticals, paths, sort, pageSize]);
   const viewRef = useRef(view);
   useEffect(() => { viewRef.current = view; }, [view]);
@@ -141,7 +149,8 @@ export default function InstagramDmPage() {
       setData(out);
       setMeta({ counts: out.counts, settings: out.settings, countries: out.countries || {},
                 feedStatus: out.feedStatus, instagramReplies: out.instagramReplies, search: out.search,
-                followupDays: out.followupDays,
+                followupDays: out.followupDays, targets: out.targets || null,
+                linksEnding: out.linksEnding || [], signedUpNote: out.signedUpNote || null,
                 verticals: out.verticals || {}, verticalLabels: out.verticalLabels || {},
                 paths: out.paths || {}, pathLabels: out.pathLabels || {}, sorts: out.sorts || {} });
       setProblem(null);
@@ -206,6 +215,8 @@ export default function InstagramDmPage() {
   // message is a brand nobody can send to. Ten at a time (one serverless call),
   // until the list on screen is covered - the brands on this page, named, so a
   // filtered or later page gets its messages rather than the top of the queue.
+  const offerRef = useRef(false);
+  useEffect(() => { offerRef.current = meta?.settings?.dm_offer_complimentary === true; }, [meta?.settings]);
   const draftMissing = useCallback(async (followUp = false) => {
     let done = 0;
     let failed = 0;
@@ -220,7 +231,7 @@ export default function InstagramDmPage() {
       const tried = new Set();
       for (let round = 0; round < 10 && viewRef.current === mode; round++) {
         const handles = leadsRef.current
-          .filter((l) => !(followUp ? l.dm_followup_text : l.dm_text) && !tried.has(l.handle))
+          .filter((l) => !(followUp ? l.dm_followup_text : (l.dm_text && !draftIsStale(l, offerRef.current))) && !tried.has(l.handle))
           .map((l) => l.handle).slice(0, 10);
         if (!handles.length) break;
         handles.forEach((h) => tried.add(h));
@@ -244,7 +255,11 @@ export default function InstagramDmPage() {
     }
   }, [settle, load]);
 
-  const missing = view === "todo" ? leads.filter((l) => !l.dm_text).length
+  // A message written before the offer setting changed is not sent as it is:
+  // it counts as missing, so the brands on screen are written again.
+  const offerOn = meta?.settings?.dm_offer_complimentary === true;
+  const firstDmsDone = Boolean(meta?.targets) && !firstDmsOpen(meta.targets);
+  const missing = view === "todo" ? leads.filter((l) => !l.dm_text || draftIsStale(l, offerOn)).length
     : view === "followup" ? leads.filter((l) => !l.dm_followup_text).length : 0;
   const startedFor = useRef(null);
   useEffect(() => {
@@ -329,13 +344,11 @@ export default function InstagramDmPage() {
         {VIEWS.map((v) => (
           <Btn key={v.value} size="sm" variant={view === v.value ? "solid" : "secondary"}
                onClick={() => { if (v.value !== view) { setView(v.value); setNotice(null); } }}>
-            {v.label}{meta && (v.value !== "results" || counts.converted) ? ` ${counts[v.count] ?? 0}${v.suffix || ""}` : ""}
+            {v.label}{meta && v.count ? ` ${counts[v.count] ?? 0}` : ""}
           </Btn>
         ))}
         {meta ? (
           <>
-            <Stat theme={theme} label="sent today" value={counts.sentToday}
-                  warn={counts.sentToday >= DAILY_SOFT_CAP} />
             <Stat theme={theme} label="replied" value={counts.replied} />
           </>
         ) : (
@@ -398,13 +411,21 @@ export default function InstagramDmPage() {
           <FindBrands theme={theme} search={meta.search} busy={finding} problem={findProblem} onFind={findBrands} />
         </div>
       )}
+      {meta && (
+        <TeamSwitches settings={meta.settings} targets={meta.targets} saving={savingSetting}
+                      onSave={saveSetting} ask={ask} onNotice={setNotice} />
+      )}
+      {dialog}
+      <LinksEnding links={meta?.linksEnding} onOpen={view === "sent" ? null : () => setView("sent")} />
 
       <FeedBanner status={meta?.feedStatus} theme={theme} />
-      {counts.sentToday >= DAILY_SOFT_CAP && view === "todo" && (
+      {firstDmsDone && view === "todo" && (
         <div style={{ fontSize: 12.5, color: theme.warning }}>
-          {counts.sentToday} sent today from this account. Instagram limits how many new
-          conversations one account opens in a day; past about {DAILY_SOFT_CAP}, spread the rest over tomorrow.
+          {meta.targets.message} A DM that has already gone can still be marked sent.
         </div>
+      )}
+      {view === "signedup" && meta?.signedUpNote && (
+        <div style={{ fontSize: 12.5, color: theme.warning }}>{meta.signedUpNote}</div>
       )}
 
       {notice && (
@@ -432,6 +453,8 @@ export default function InstagramDmPage() {
           {current && (
             <DmPanel key={`${view}:${current.handle}`} lead={current} maxChars={data?.maxChars || 520}
                      followUp={view === "followup"} actionsRef={panelActions}
+                     blocked={view === "todo" && firstDmsDone ? meta.targets.message : null}
+                     stale={view === "todo" && draftIsStale(current, offerOn)}
                      drafting={Boolean(drafting) && !(view === "followup" ? current.dm_followup_text : current.dm_text)}
                      onSettled={settle} onNotice={setNotice} sticky={wide} />
           )}
@@ -441,9 +464,13 @@ export default function InstagramDmPage() {
           {view === "agencies" ? leads.map((lead, i) => (
             <NotBrandRow key={lead.handle} lead={lead} last={i === leads.length - 1}
                          onSettled={settle} onNotice={setNotice} />
+          )) : view === "signedup" ? leads.map((row, i) => (
+            <SignedUpRow key={row.handle} row={row} last={i === leads.length - 1}
+                         onSettled={settle} onNotice={setNotice} />
           )) : leads.map((lead, i) => (
             <SentRow key={lead.handle} lead={lead} last={i === leads.length - 1}
                      canReply={meta?.instagramReplies === true}
+                     invites={meta?.settings?.dm_private_invites === true} ask={ask}
                      onSettled={settle} onNotice={setNotice} />
           ))}
           {pager}
@@ -596,6 +623,7 @@ function ResultsView({ theme }) {
           </div>
         )}
       </Card>
+      <PillarResults pillar={data.pillar} />
       <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))" }}>
         {table("By message variant", data.byVariant)}
         {data.byScore && table("By conversion score", data.byScore)}
@@ -609,7 +637,8 @@ function ResultsView({ theme }) {
 
 function emptyText(view) {
   if (view === "sent") return "Nothing sent yet.";
-  if (view === "followup") return "No follow-ups due. A DM unanswered for three days shows up here.";
+  if (view === "followup") return "No follow-ups due. A DM unanswered for five days shows up here, once.";
+  if (view === "signedup") return "No brand has signed up after a DM yet. They show here when they use their private link, or when their store or email matches a new account.";
   if (view === "agencies") return "Nothing taken out. Agencies, platforms, events and creators land here.";
   if (view === "skipped") return "Nothing skipped.";
   return "No brands waiting. New ones arrive every morning from the Instagram searches.";
@@ -663,6 +692,9 @@ function QueueList({ leads, current, onSelect, theme, drafting, footer }) {
                 </span>
               </span>
               <span style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+                {lead.followup_last_day && lead.dm_state === "sent" && !lead.dm_followup_sent_at && (
+                  <Tag tone="warning" title="Seven days or more since the first DM: send the follow-up today or let it go">Last day</Tag>
+                )}
                 {lead.intent_signal === "open_call" && (oldCall(lead)
                   ? <Tag title="Asked for creators over 90 days ago; probably filled">Old call</Tag>
                   : <Tag tone="success" title="Posted asking for creators">Call</Tag>)}
@@ -678,9 +710,11 @@ function QueueList({ leads, current, onSelect, theme, drafting, footer }) {
   );
 }
 
-function DmPanel({ lead, maxChars, drafting, onSettled, onNotice, sticky, followUp = false, actionsRef }) {
+function DmPanel({ lead, maxChars, drafting, onSettled, onNotice, sticky, followUp = false, actionsRef, blocked = null, stale = false }) {
   const { theme } = useTheme();
-  // The same panel writes the first DM and, three days later, the follow-up.
+  // The same panel writes the first DM and, five days later, the follow-up.
+  // `blocked` is the sentence saying new first DMs are done for now: copying
+  // is held, marking one that already went never is.
   const saved = (followUp ? lead.dm_followup_text : lead.dm_text) || "";
   const [text, setText] = useState(saved);
   const [busy, setBusy] = useState(null);
@@ -745,7 +779,7 @@ function DmPanel({ lead, maxChars, drafting, onSettled, onNotice, sticky, follow
   useEffect(() => {
     if (!actionsRef) return undefined;
     actionsRef.current = {
-      copy: () => { if (text.trim() && !busy) copyAndOpen(); },
+      copy: () => { if (text.trim() && !busy && !blocked) copyAndOpen(); },
       sent: () => { if (text.trim() && !busy) mark(sentAction); },
     };
     return () => { actionsRef.current = {}; };
@@ -826,6 +860,17 @@ function DmPanel({ lead, maxChars, drafting, onSettled, onNotice, sticky, follow
         </div>
       )}
 
+      {stale && (
+        <div style={{ marginTop: 10, fontSize: 12, color: theme.warning }}>
+          This message was written before the offer setting changed. It is being written again; Rewrite does it now.
+        </div>
+      )}
+      {followUp && lead.followup_last_day && (
+        <div style={{ marginTop: 10, fontSize: 12, color: theme.warning }}>
+          Last day: it is seven days or more since the first DM. One follow-up, then this brand is left alone.
+        </div>
+      )}
+
       <textarea
         value={text}
         onChange={(e) => { setText(e.target.value); setCopied(false); }}
@@ -853,7 +898,8 @@ function DmPanel({ lead, maxChars, drafting, onSettled, onNotice, sticky, follow
       </div>
 
       <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap", alignItems: "center" }}>
-        <Btn size="sm" onClick={copyAndOpen} loading={busy === "copy"} disabled={!text.trim() || Boolean(busy)}>
+        <Btn size="sm" onClick={copyAndOpen} loading={busy === "copy"} disabled={!text.trim() || Boolean(busy) || Boolean(blocked)}
+             title={blocked || undefined}>
           {copied ? "Copied, open again" : "Copy and open DM"}
         </Btn>
         <Btn size="sm" variant="outline" onClick={() => mark(sentAction)} loading={busy === sentAction}
@@ -924,7 +970,7 @@ function NotBrandRow({ lead, last, onSettled, onNotice }) {
   );
 }
 
-function SentRow({ lead, last, onSettled, onNotice, canReply }) {
+function SentRow({ lead, last, onSettled, onNotice, canReply, invites = false, ask }) {
   const { theme } = useTheme();
   const [busy, setBusy] = useState(null);
   const [answer, setAnswer] = useState("");
@@ -968,7 +1014,11 @@ function SentRow({ lead, last, onSettled, onNotice, canReply }) {
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "flex-end" }}>
-          {lead.converted_at && <Tag tone="success" title={`Matched by ${lead.converted_match}`}>Signed up</Tag>}
+          {lead.converted_at && (
+            <Tag tone="success" title={lead.converted_match === "invite" ? "Signed up with their private link" : `Matched by ${lead.converted_match}`}>
+              Signed up
+            </Tag>
+          )}
           {lead.dm_state === "replied" && <Tag tone="success">Replied</Tag>}
           {lead.dm_state === "sent" && (
             <Btn size="sm" variant="secondary" onClick={() => act("replied")} loading={busy === "replied"}
@@ -988,6 +1038,9 @@ function SentRow({ lead, last, onSettled, onNotice, canReply }) {
                       fontSize: 12.5, color: theme.textMid, whiteSpace: "pre-wrap" }}>
           {lead.dm_reply_text}
         </div>
+      )}
+      {["sent", "replied"].includes(lead.dm_state) && (
+        <InvitePanel lead={lead} enabled={invites} ask={ask} onSettled={onSettled} onNotice={onNotice} />
       )}
       {canReply && lead.ig_user_id && lead.dm_state === "replied" && (
         <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "flex-end" }}>

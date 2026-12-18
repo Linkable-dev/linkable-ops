@@ -94,6 +94,24 @@ export const api = {
   getEmailAutomation: () => request("/prospecting/automation"),
   setProspectingSetting: (key, value) =>
     request("/prospecting/settings", { method: "POST", body: JSON.stringify({ key, value }) }),
+  // After a brand answers (Pillar 4): its private link, the steps after it
+  // signs up, the one call, and "they said no".
+  instagramInvite: (handle, action) =>
+    request(`/prospecting/instagram/${encodeURIComponent(handle)}/invite`, {
+      method: "POST", body: JSON.stringify({ action }),
+    }),
+  instagramStep: (handle, step, action, { text, language } = {}) =>
+    request(`/prospecting/instagram/${encodeURIComponent(handle)}/steps/${encodeURIComponent(step)}`, {
+      method: "POST", body: JSON.stringify({ action, text, language }),
+    }),
+  instagramCall: (handle, mark) =>
+    request(`/prospecting/instagram/${encodeURIComponent(handle)}/call`, {
+      method: "POST", body: JSON.stringify({ mark }),
+    }),
+  instagramDeclined: (handle, on) =>
+    request(`/prospecting/instagram/${encodeURIComponent(handle)}/declined`, {
+      method: "POST", body: JSON.stringify({ on }),
+    }),
   updateInstagramDm: (handle, action, text) =>
     request(`/prospecting/instagram/${encodeURIComponent(handle)}`, {
       method: "POST", body: JSON.stringify({ action, text }),

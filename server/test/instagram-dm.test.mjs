@@ -7,7 +7,9 @@ import assert from "node:assert/strict";
 import {
   brandNameFor, factSheet, finishDraft, languageFor, signature, withGreetingGap, CREATOR_CLAIM, MAX_DM_CHARS,
 } from "../lib/instagram-dm-writer.js";
-import { isDmOpen } from "../lib/instagram-dm-queue.js";
+import {
+  isDmOpen, followupDueAt, isFollowupDue, followupLastDay, shapeDm, FOLLOWUP_FROM_DAYS, FOLLOWUP_BY_DAYS,
+} from "../lib/instagram-dm-queue.js";
 
 const lead = {
   handle: "wildmoor",
@@ -243,4 +245,41 @@ test("every sort ends on handle, so pages neither repeat nor skip a brand", asyn
     sortDm(r.qy, key);
     assert.deepEqual(r.calls.at(-1), ["order", "handle", { ascending: true }], key);
   }
+});
+
+test("the one follow-up is due from day 5, not day 3, and is on its last day from day 7", () => {
+  const now = new Date("2027-01-13T10:00:00Z");
+  const sent = (days, extra = {}) => ({ dm_state: "sent", dm_sent_at: new Date(now.getTime() - days * 86400000).toISOString(), ...extra });
+  assert.deepEqual([FOLLOWUP_FROM_DAYS, FOLLOWUP_BY_DAYS], [5, 7]);
+  assert.equal(followupDueAt(sent(3), now), false);
+  assert.equal(followupDueAt(sent(4.9), now), false);
+  assert.equal(followupDueAt(sent(5), now), false, "exactly five days: the next moment it is due");
+  assert.equal(followupDueAt(sent(5.01), now), true);
+  assert.equal(followupLastDay(sent(5.01), now), false);
+  assert.equal(followupLastDay(sent(6.9), now), false);
+  assert.equal(followupLastDay(sent(7), now), true);
+  assert.equal(followupDueAt(sent(30), now), true, "still owed after day 7, and still the last day");
+  assert.equal(followupLastDay(sent(30), now), true);
+});
+
+test("exactly one follow-up, ever, and never to a brand that answered", () => {
+  const now = new Date("2027-01-13T10:00:00Z");
+  const old = new Date(now.getTime() - 9 * 86400000).toISOString();
+  assert.equal(followupDueAt({ dm_state: "sent", dm_sent_at: old, dm_followup_sent_at: now.toISOString() }, now), false);
+  assert.equal(followupLastDay({ dm_state: "sent", dm_sent_at: old, dm_followup_sent_at: now.toISOString() }, now), false);
+  assert.equal(followupDueAt({ dm_state: "replied", dm_sent_at: old }, now), false);
+  assert.equal(followupDueAt({ dm_state: "drafted", dm_sent_at: null }, now), false);
+  assert.equal(followupDueAt({ dm_state: "skipped", dm_sent_at: old }, now), false);
+  // Handed to Array.filter and Array.map, which pass an index as the second
+  // argument: it must not be read as the time.
+  const rows = [{ dm_state: "sent", dm_sent_at: "2020-01-01T00:00:00Z" }, { dm_state: "sent", dm_sent_at: new Date().toISOString() }];
+  assert.deepEqual(rows.filter(isFollowupDue).length, 1);
+  assert.deepEqual(rows.map(shapeDm).map((r) => r.followup_last_day), [true, false]);
+});
+
+test("the offer is checked only when the setting is on", () => {
+  const text = "Hey Wildmoor!\n\nYou'd get 30 days of complimentary access to Linkable and help setting up your first campaign.";
+  assert.deepEqual(finishDraft(text, lead).problems, ["quoted a number other than 10,000+: 30"]);
+  assert.deepEqual(finishDraft(text, lead, { offer: true }).problems, []);
+  assert.ok(finishDraft(text.replace("30", "60"), lead, { offer: true }).problems.some((p) => p.includes("60")));
 });

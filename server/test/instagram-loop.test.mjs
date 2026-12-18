@@ -5,8 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 
-import { validSignature, messagesIn, webhookSecrets } from "../routes/instagram-webhook.js";
-import { matchSignup, bareDomain } from "../lib/dm-conversions.js";
+import { validSignature, messagesIn, webhookSecrets, messageUpdate } from "../routes/instagram-webhook.js";
+import { matchSignup, bareDomain, planConversions, INVITE_MATCH } from "../lib/dm-conversions.js";
 import { fingerprint, pickToken, refreshDue, tokenProblem } from "../lib/instagram-graph.js";
 import { DM_VARIANT } from "../lib/instagram-dm-writer.js";
 
@@ -96,4 +96,46 @@ test("the brief speaks up only when the token needs a person", () => {
   assert.match(tokenProblem({ expires_at: "2026-10-15T00:00:00Z" }, now), /expires in 4 days/);
   assert.equal(tokenProblem({ error: "too young", failing_since: "2026-10-09T09:30:00Z" }, now), null, "one failed morning is not news");
   assert.match(tokenProblem({ error: "bad", failing_since: "2026-10-05T09:30:00Z" }, now), /cannot be renewed \(bad\)/);
+});
+
+test("what one message changes on the lead", () => {
+  const at = "2027-01-13T10:00:00.000Z";
+  const days = (n) => new Date(new Date(at).getTime() - n * 86400000).toISOString();
+  // Their answer: the first time is kept, the latest words are shown.
+  assert.deepEqual(messageUpdate({ dm_state: "sent", dm_sent_at: days(2) }, { direction: "in", at, text: "Yes" }),
+    { dm_state: "replied", dm_replied_at: at, dm_reply_text: "Yes" });
+  assert.deepEqual(messageUpdate({ dm_state: "replied", dm_sent_at: days(2), dm_replied_at: days(1) }, { direction: "in", at, text: "And?" }),
+    { dm_state: "replied", dm_replied_at: days(1), dm_reply_text: "And?" });
+  // A message from somebody we never wrote to changes nothing.
+  assert.equal(messageUpdate({ dm_state: "none" }, { direction: "in", at, text: "Hi" }), null);
+  // Our first DM, sent from the app: recorded whatever the day's count is.
+  assert.deepEqual(messageUpdate({ dm_state: "none" }, { direction: "out", at, text: "Hey" }), { dm_state: "sent", dm_sent_at: at, dm_sent_by: "instagram" });
+  // Our second message to a brand that has not answered: the follow-up, once.
+  assert.deepEqual(messageUpdate({ dm_state: "sent", dm_sent_at: days(6) }, { direction: "out", at, text: "Hey again" }), { dm_followup_sent_at: at });
+  assert.equal(messageUpdate({ dm_state: "sent", dm_sent_at: days(6), dm_followup_sent_at: days(1) }, { direction: "out", at, text: "Hey" }), null);
+  // Our messages to a brand that answered change nothing.
+  assert.equal(messageUpdate({ dm_state: "replied", dm_sent_at: days(6) }, { direction: "out", at, text: "Great" }), null);
+});
+
+test("a message of ours that carries the private link marks the link sent", () => {
+  const at = "2027-01-13T10:00:00.000Z";
+  const url = "https://app.linkable.link/invite/brand/abc";
+  const lead = { dm_state: "replied", dm_sent_at: "2027-01-05T10:00:00.000Z", dm_invite_url: url };
+  assert.deepEqual(messageUpdate(lead, { direction: "out", at, text: `Here it is: ${url}` }), { dm_invite_sent_at: at });
+  assert.equal(messageUpdate({ ...lead, dm_invite_sent_at: at }, { direction: "out", at, text: `Again: ${url}` }), null, "the first time is kept");
+  assert.equal(messageUpdate(lead, { direction: "out", at, text: "No link in this one" }), null);
+  assert.equal(messageUpdate(lead, { direction: "in", at, text: `Is it ${url}?` }).dm_invite_sent_at, undefined, "their message is not ours");
+});
+
+test("a sign-up by private link is left alone by the email and domain match", () => {
+  assert.equal(INVITE_MATCH, "invite");
+  const signup = { user_id: "u-1", email: "anna@glowlab.co.uk", store_website: "glowlab.co.uk", created: "2027-01-12T09:00:00Z" };
+  const byLink = { handle: "glowlab", domain: "glowlab.co.uk", dm_sent_at: "2027-01-05T10:00:00Z", converted_at: "2027-01-12T09:00:00Z", converted_match: "invite", converted_user_id: "u-1" };
+  assert.deepEqual(planConversions([byLink], [signup]), []);
+  // The account a link was used for is not given to a second lead as well.
+  const twin = { handle: "glowlab_uk", domain: "glowlab.co.uk", dm_sent_at: "2027-01-05T10:00:00Z", converted_at: null };
+  assert.deepEqual(planConversions([twin, byLink], [signup]), []);
+  // Without a link, the same sign-up is matched as before, now with its account.
+  const [plain] = planConversions([twin], [signup]);
+  assert.deepEqual([plain.handle, plain.how, plain.fresh, plain.patch.converted_user_id], ["glowlab_uk", "domain", true, "u-1"]);
 });

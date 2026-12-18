@@ -190,15 +190,79 @@ export async function loadBrandFacts() {
   return rows;
 }
 
+// What a handful of brands have done since they signed up, for the people who
+// are helping them through their first weeks (the Instagram DM page's "Signed
+// up" tab, lib/instagram-dm-after.js). The same tables and the same meanings
+// as loadBrandFacts above (a live campaign is products.status 2, a creator on
+// board is links.status 3, a sample order is an accepted or shipped
+// sample_request), read for the user ids given and nobody else. Hidden and
+// test brands are not left out here: the caller named them.
+//
+// `query` is (text, params, target) and `target` the database, so a caller
+// that always means production can say so.
+export async function loadBrandProgress(userIds, { query = cloudSqlQuery, target = "prod" } = {}) {
+  const ids = [...new Set((userIds || []).map((id) => String(id || "").trim()).filter(Boolean))];
+  if (!ids.length) return [];
+  const schema = await mainAppSchema(target);
+  const cardTrialOn = await cardTrialSwitchOn(target);
+  const subCols = schema.appSubscriptions
+    ? `asub.status AS sub_status, COALESCE(asub.test, false) AS sub_test,
+           asub.provider AS sub_provider, asub.stripe_status AS sub_stripe_status,
+           (SELECT MIN(${schema.cardBilling ? "COALESCE(s.shopify_created_at, s.created)" : "s.shopify_created_at"})
+              FROM app_subscriptions s
+             WHERE s.user_id = u.id AND s.status = 'ACTIVE' AND COALESCE(s.test, false) = false) AS paid_since,`
+    : `NULL::text AS sub_status, false AS sub_test, NULL::text AS sub_provider, NULL::text AS sub_stripe_status,
+           NULL::timestamptz AS paid_since,`;
+  const campaign = schema.isCampaign ? "AND p.is_campaign = true" : "";
+  const { rows } = await query(`
+    SELECT u.id::text AS user_id, LOWER(TRIM(u.email)) AS email, b.store_name, u.created AS signed_up_at,
+           u.account_id, b.trial_activation_date, b.trial_expiration_date, b.trial_plan_name,
+           (${trialLacksCardSql(schema)} AND ${cardTrialOn ? "true" : "false"}) AS trial_not_counted,
+           ${subCols}
+           (COALESCE(TRIM(u.shopify_shop), '') <> '') AS store_connected,
+           COALESCE(camp.created, 0) AS campaigns_created,
+           COALESCE(camp.live, 0) AS active_campaigns,
+           camp.first_campaign_at,
+           COALESCE(lk.applied, 0) AS creators_applied,
+           COALESCE(lk.accepted, 0) AS creators_accepted,
+           COALESCE(sr.orders, 0) AS sample_orders,
+           COALESCE(o.sales, 0) AS sales
+    FROM users u
+    JOIN brands b ON b.user_id = u.id AND ${ND("b")}
+    ${subscriptionLateral(schema, "status, test")}
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*) AS created, COUNT(*) FILTER (WHERE p.status = 2) AS live, MIN(p.activated_at) AS first_campaign_at
+      FROM products p WHERE p.user_id = u.id AND ${ND("p")} ${campaign}
+    ) camp ON true
+    LEFT JOIN LATERAL (
+      -- Applied: waiting for the brand's answer (2) or accepted since (3).
+      SELECT COUNT(DISTINCT l.influencer_user_id) FILTER (WHERE l.status IN (2, 3)) AS applied,
+             COUNT(DISTINCT l.influencer_user_id) FILTER (WHERE l.status = 3) AS accepted
+      FROM links l WHERE l.brand_user_id = u.id AND ${ND("l")}
+    ) lk ON true
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*) FILTER (WHERE sr2.status IN ('accepted','shipped')) AS orders
+      FROM sample_requests sr2 JOIN products p2 ON p2.id = sr2.product_id
+      WHERE p2.user_id = u.id AND ${ND("sr2")} AND ${ND("p2")}
+    ) sr ON true
+    LEFT JOIN LATERAL (
+      SELECT COUNT(*) AS sales
+      FROM orders o2 JOIN links l2 ON l2.id = o2.link_id
+      WHERE l2.brand_user_id = u.id AND ${ND("o2")} AND ${ND("l2")}
+    ) o ON true
+    WHERE u.role = 2 AND u.id = ANY($1::uuid[])`, [ids], target);
+  return rows;
+}
+
 // Paying means the same thing here as on the Home tiles: a real plan (Shopify,
 // or a card plan billed by Stripe), not a test charge, not still inside a
 // trial. A card plan's trial is Stripe's (stripe_status trialing). A trial
 // without a card the app does not count (trial_not_counted) is none.
-export function planState(b) {
+export function planState(b, now = new Date()) {
   const card = /^stripe_/.test(b.account_id || "");
   const inTrial = card
     ? b.sub_stripe_status === "trialing"
-    : !b.trial_not_counted && b.trial_expiration_date && new Date(b.trial_expiration_date) > new Date();
+    : !b.trial_not_counted && b.trial_expiration_date && new Date(b.trial_expiration_date) > new Date(now);
   const hasPlan = card || /^shopify_[0-9]+/.test(b.account_id || "");
   const paying = hasPlan && !inTrial && !b.sub_test && (!b.sub_status || b.sub_status === "ACTIVE");
   return { inTrial: !!inTrial, hasPlan, paying, granted: !!(b.trial_plan_name || "").trim() };

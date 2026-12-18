@@ -6,6 +6,7 @@
 
 import { supabase } from "./supabase.js";
 import { VERTICALS } from "./verticals.js";
+import { pillarResults } from "./instagram-dm-after.js";
 
 const TABLE = "prospector_leads";
 
@@ -48,13 +49,26 @@ function scoreBand(r) {
   return SCORE_BANDS.find((b) => Number(r.dm_priority) >= b.min)?.key || null;
 }
 
+const RESULT_COLUMNS = "handle,vertical_effective,country,dm_variant,dm_sent_at,dm_followup_sent_at,dm_state,"
+  + "converted_at,dm_priority,"
+  // The board's funnel (Pillar 4): links, calls, and what sign-ups went on to do.
+  + "dm_replied_at,converted_match,dm_invite_created_at,dm_invite_opened_at,dm_invite_open_count,"
+  + "dm_invite_claimed_at,dm_call_offered_at,dm_call_booked_at,dm_progress";
+
 export async function dmResults() {
-  const { data, error } = await supabase
-    .from(TABLE)
-    .select("handle,vertical_effective,country,dm_variant,dm_sent_at,dm_followup_sent_at,dm_state,converted_at,dm_priority")
-    .not("dm_sent_at", "is", null);
-  if (error) throw error;
-  const rows = data || [];
+  // Every page: a thousand rows a read is all the API gives.
+  const rows = [];
+  for (let from = 0; from < 100_000; from += 1000) {
+    const { data, error } = await supabase
+      .from(TABLE)
+      .select(RESULT_COLUMNS)
+      .not("dm_sent_at", "is", null)
+      .order("handle", { ascending: true })
+      .range(from, from + 999);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
   return {
     total: funnel(rows),
     byVertical: groupBy(rows, (r) => r.vertical_effective, (k) => VERTICALS[k] || "Not classified"),
@@ -69,5 +83,10 @@ export async function dmResults() {
     // The brands that became customers, by name: the only line that pays.
     converted: rows.filter((r) => r.converted_at)
       .map((r) => ({ handle: r.handle, converted_at: r.converted_at })),
+    // The board's steps, in total and by the week the first DM went: first
+    // DMs, replies, links made and opened, sign-ups by link and another way,
+    // first campaign live, calls offered and booked, paying. A rate with
+    // nothing to divide by is null (the page shows a dash).
+    pillar: pillarResults(rows),
   };
 }
