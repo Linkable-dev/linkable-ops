@@ -40,6 +40,7 @@ import { onReply as directReply, onStop as directStop, onEmailEvent as directEma
 import { onNewsletterEvent as newsletterEmailEvent } from "../lib/brand-newsletter.js";
 import { onPartnerFeedback } from "../lib/partner-feedback.js";
 import { answerPerson } from "../lib/outreach-answers.js";
+import { founderReply } from "../lib/brand-acquisition.js";
 import { readSettings as readTeamSettings } from "../lib/instagram-dm-queue.js";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
@@ -223,6 +224,9 @@ export async function handleInbound(payload) {
         messageId: norm.message_id || null,
         optOut: looksLikeOptOut(cleaned || ""),
         answer: teamSettings.reply_auto === true ? answerPerson : null,
+        // The Brand Acquisition Sequence is founder-led: its replies go to
+        // the founder with a suggested answer, whatever reply_auto says.
+        founder: founderReply,
       });
       if (direct) {
         if (direct.status === "unsubscribed") {

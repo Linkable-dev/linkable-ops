@@ -246,15 +246,29 @@ export function answerTime(now = new Date(), random = Math.random) {
 
 // ---------------------------------------------------------------- deciding --
 
+// Suggest only: a person sends the answer, so a draft is wanted even for
+// what the agent would hand over. Used for founder-led wordings.
+const SUGGEST_ONLY = `\n\nNothing you write is sent. A person at Linkable reads your reply as a suggestion and answers this message themselves. So always write a suggested reply in "reply", following every rule above, unless action is "no_answer". For a "hand_over", write the best draft the verified facts allow and say in "reason" what the person must check or add before sending. Classify the message exactly as you would otherwise.`;
+const SUGGEST_SCHEMA = {
+  ...ANSWER_SCHEMA,
+  properties: {
+    ...ANSWER_SCHEMA.properties,
+    reply: { type: "string", description: "The suggested reply, starting with a short greeting line and with no signature. Empty only when action is no_answer." },
+  },
+};
+
 /** Ask the model what to do with their latest message. Returns
- *  { action, intent, reply, reason, cost }. Any failure is a hand-over. */
-export async function decide(row, { ask = claudeMessage, now = new Date() } = {}) {
-  if ((row.auto_answers || 0) >= MAX_AUTO_ANSWERS) {
+ *  { action, intent, reply, reason, cost }. Any failure is a hand-over.
+ *  With `suggestOnly` nothing is meant to be sent: one call, the reply is
+ *  kept as a draft whatever the action, and `draftProblem` says what our own
+ *  checks found wrong with it ("" when nothing). */
+export async function decide(row, { ask = claudeMessage, now = new Date(), suggestOnly = false } = {}) {
+  if (!suggestOnly && (row.auto_answers || 0) >= MAX_AUTO_ANSWERS) {
     return { action: "hand_over", intent: "other", reply: "", reason: `Already answered ${MAX_AUTO_ANSWERS} times by itself; the next one is yours.`, cost: 0 };
   }
   let cost = 0;
   let problem = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < (suggestOnly ? 1 : 2); attempt++) {
     let res;
     try {
       res = await ask({
@@ -262,8 +276,8 @@ export async function decide(row, { ask = claudeMessage, now = new Date() } = {}
         system: cachedSystem(`${RULES}\nLinks you may use, and no others:\n${Object.values(LINKS).join("\n")}\n\nVerified facts:\n\n${known()}`),
         maxTokens: 4000,
         temperature: null, // not accepted by this model
-        outputConfig: { effort: "low", format: { type: "json_schema", schema: ANSWER_SCHEMA } },
-        messages: [{ role: "user", content: brief(row, now) + (problem ? `\n\nYour last reply was refused: ${problem}. Fix that, or hand over.` : "") }],
+        outputConfig: { effort: "low", format: { type: "json_schema", schema: suggestOnly ? SUGGEST_SCHEMA : ANSWER_SCHEMA } },
+        messages: [{ role: "user", content: brief(row, now) + (suggestOnly ? SUGGEST_ONLY : "") + (problem ? `\n\nYour last reply was refused: ${problem}. Fix that, or hand over.` : "") }],
       });
     } catch (err) {
       return { action: "hand_over", intent: "other", reply: "", reason: `The answer could not be written (${String(err.message).slice(0, 120)}).`, cost };
@@ -282,6 +296,12 @@ export async function decide(row, { ask = claudeMessage, now = new Date() } = {}
       continue;
     }
     const intent = INTENTS.includes(out.intent) ? out.intent : "other";
+    if (suggestOnly) {
+      const action = ["answer", "no_answer", "hand_over"].includes(out.action) ? out.action : "hand_over";
+      const draft = action === "no_answer" ? "" : String(out.reply || "").trim();
+      const draftProblem = draft ? answerProblem(draft, knownFor(row), row.audience === "brand" ? creatorList(row) : []) : "";
+      return { action, intent, reply: draft ? withSignupLink(draft, row) : "", reason: String(out.reason || "").slice(0, 400), cost, draftProblem };
+    }
     if (out.action !== "answer") {
       return { action: out.action === "no_answer" ? "no_answer" : "hand_over", intent, reply: "", reason: String(out.reason || "").slice(0, 400), cost };
     }
@@ -373,6 +393,13 @@ function noteToMailbox(row, theirs, decision, at) {
 export async function answerPerson(row, { ask, send = resend, now = new Date(), random = Math.random, invite = createPartnerInvite } = {}) {
   const theirs = [...(row.conversation || [])].reverse().find((m) => m.from === "them");
   if (!theirs) return { action: "none" };
+  // A founder-led wording (the Brand Acquisition Sequence) is never answered
+  // from here, however the row reached this function: it waits for a person.
+  if (SEQUENCES[row.sequence]?.founderLed) {
+    await save(row.id, { answer_pending_since: null, needs_person: true, needs_person_reason: "Replies to this sequence are answered by the founder." })
+      .catch((err) => console.error("marking a founder-led reply failed:", err.message));
+    return { action: "hand_over", intent: row.intent || "other", reason: "Replies to this sequence are answered by the founder.", at: null, noted: false, cost: 0 };
+  }
 
   // An answer of ours that is timed but has not left is out of date now.
   const stamp = new Date(now).toISOString();

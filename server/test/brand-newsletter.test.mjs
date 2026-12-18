@@ -550,6 +550,28 @@ test("the refresh adds the eligible, and never puts back somebody who left", asy
   assert.equal(w.db.tables[SUBS].length, 3);
 });
 
+test("a brand that finished the Brand Acquisition Sequence without converting joins the newsletter", async () => {
+  // The spec: "No conversion: the brand moves to the weekly Brand Newsletter."
+  const w = world({
+    prospector_outbox: [
+      { audience: "brand", status: "done", to_email: "Anna@GlowLab.co.uk", sequence: "brand_acquisition", variables: { companyName: "Glow Lab", firstName: "Anna" } },
+      // Still being written to, replied, or opted out: not yet, or never.
+      { audience: "brand", status: "active", to_email: "midway@paws.com", sequence: "brand_acquisition", variables: { companyName: "Paws" } },
+      { audience: "brand", status: "replied", to_email: "talking@shop.co", sequence: "brand_acquisition", variables: { companyName: "Shop" } },
+      { audience: "brand", status: "unsubscribed", to_email: "gone@shop.co", sequence: "brand_acquisition", variables: { companyName: "Gone" } },
+    ],
+  });
+  const got = await refreshAudience({ now: THURSDAY, deps: w.deps });
+  assert.equal(got.added, 1);
+  const rows = w.db.tables[SUBS];
+  assert.deepEqual(rows.map((r) => r.email), ["anna@glowlab.co.uk"]);
+  assert.equal(rows[0].source, "acquisition");
+  assert.equal(rows[0].source_detail, "brand_acquisition");
+  assert.equal(rows[0].brand_name, "Glow Lab");
+  assert.equal(rows[0].first_name, "Anna");
+  assert.equal(rows[0].status, "subscribed");
+});
+
 test("who is left out at the moment of sending, and why", () => {
   const ctx = { suppressed: new Set(["stop@shop.co"]), optedOut: new Set(["optout@shop.co"]), inSequence: new Set(["midway@shop.co"]) };
   const p = (email, extra = {}) => ({ email, status: "subscribed", ...extra });

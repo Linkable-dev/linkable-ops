@@ -219,6 +219,17 @@ export const api = {
   saveProductUpdate: (id, body) =>
     request(id ? `/brand-newsletter/updates/${id}` : "/brand-newsletter/updates", { method: "POST", body: JSON.stringify(body) }),
   deleteProductUpdate: (id) => request(`/brand-newsletter/updates/${id}/delete`, { method: "POST", body: "{}" }),
+  // The Brand Acquisition Sequence: six emails to brands creators pitched.
+  getBrandAcquisition: () => request("/brand-acquisition"),
+  saveBrandAcquisitionSetting: (key, value) =>
+    request("/brand-acquisition/settings", { method: "POST", body: JSON.stringify({ key, value }) }),
+  getBrandAcquisitionBrands: ({ page = 1, status = "", q = "" } = {}) =>
+    request(`/brand-acquisition/brands?${new URLSearchParams({ page, status, q })}`),
+  getBrandAcquisitionPreview: (id) => request(`/brand-acquisition/brands/${id}/preview`),
+  skipBrandAcquisitionBrand: (id) => request(`/brand-acquisition/brands/${id}/skip`, { method: "POST", body: "{}" }),
+  markBrandAcquisitionCall: (id) => request(`/brand-acquisition/brands/${id}/booked`, { method: "POST", body: "{}" }),
+  runBrandAcquisition: ({ dry = false } = {}) =>
+    request(`/brand-acquisition/run${dry ? "?dry=1" : ""}`, { method: "POST", body: "{}" }),
   // Brand matching numbers: the brief's KPIs over the last 7, 30 or 90 days.
   getBrandMatchingNumbers: (days = 30) => request(`/brand-matching-numbers?${new URLSearchParams({ days })}`),
   getPartnerPlacements: ({ limit = 10, offset = 0 } = {}) =>

@@ -23,7 +23,7 @@ const COUNTRY = {
   US: { word: "US", names: ["UNITED STATES", "US", "USA", "UNITED STATES OF AMERICA"] },
 };
 
-const VERTICAL_WORDS = {
+export const VERTICAL_WORDS = {
   FASHION_ACCESSORIES: "fashion and accessories",
   BEAUTY_SKINCARE: "beauty and skincare",
   BABY_PARENTING: "baby and parenting",
@@ -66,9 +66,13 @@ export async function loadCreatorPool(query) {
   })).filter((c) => /^[\w.]{2,30}$/.test(c.handle));
 }
 
-/** Three creators for one brand, or fewer when the pool is thin. Pure. */
-export function pickCreators(pool, { country, vertical, seed, n = 3 }) {
-  const place = COUNTRY[String(country || "").toUpperCase()];
+/** Three creators for one brand, or fewer when the pool is thin. With
+ *  `anyCountry`, creators in any country we work in count (the brand
+ *  acquisition emails widen to that when a brand's own country is thin). Pure. */
+export function pickCreators(pool, { country, vertical, seed, n = 3, anyCountry = false }) {
+  const place = anyCountry
+    ? { names: Object.values(COUNTRY).flatMap((c) => c.names) }
+    : COUNTRY[String(country || "").toUpperCase()];
   if (!place || !vertical) return [];
   const fits = pool
     .filter((c) => place.names.includes(c.country) && c.niches.includes(vertical) && c.followers >= 1000)

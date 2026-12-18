@@ -30,6 +30,7 @@ import { refreshBalance } from "../lib/gtm-balance.js";
 import { readSettings as readTeamSettings } from "../lib/instagram-dm-queue.js";
 import { sendDue as sendDirectOutreach, trackOutcomes, claimRound, PARTNER_LANE, ACQUISITION_LANE } from "../lib/direct-outreach.js";
 import { runPipeline as runCreatorAcquisition } from "../lib/creator-acquisition.js";
+import { runFinder as runBrandAcquisition, sendRound as sendBrandAcquisition } from "../lib/brand-acquisition.js";
 import { prepareEdition as prepareNewsletter, sendApproved as sendNewsletter } from "../lib/brand-newsletter.js";
 import { findFounders, moveToFounders, founderHolds } from "../lib/founder-address.js";
 import { collectNames, submitNames } from "../lib/founder-names.js";
@@ -256,6 +257,40 @@ export function cronRoutes() {
       res.json(result);
     } catch (err) {
       console.error("/cron/creator-acquisition-outreach error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // The Brand Acquisition Sequence (lib/brand-acquisition.js): find the
+  // brands creators pitched that may start, analyse a few and enrol them.
+  // Does nothing while `brand_acquisition` is off. ?dry=1 lists who would
+  // start and why the others would not, asks Claude nothing and writes nothing.
+  router.get("/brand-acquisition", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      const dryRun = req.query.dry === "1" || req.query.dry === "true";
+      res.json(await runBrandAcquisition({ dryRun }));
+    } catch (err) {
+      console.error("/cron/brand-acquisition error:", err);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Its own rounds of the sender (BRAND_ACQUISITION_LANE in
+  // lib/direct-outreach.js), after a look at every brand that is due: one
+  // that registered stops, one a creator is writing to again waits. Nothing
+  // leaves while either of its switches is off. ?dry=1 lists and sends nothing.
+  router.get("/brand-acquisition-outreach", async (req, res) => {
+    if (!checkCronAuth(req)) return res.status(401).json({ error: "unauthorized" });
+    try {
+      const settings = await readTeamSettings();
+      res.json(await sendBrandAcquisition({
+        dryRun: req.query.dry === "1" || req.query.dry === "true",
+        paused: settings.direct_send_paused === true,
+        force: req.query.force === "1",
+      }));
+    } catch (err) {
+      console.error("/cron/brand-acquisition-outreach error:", err);
       res.status(500).json({ error: err.message });
     }
   });

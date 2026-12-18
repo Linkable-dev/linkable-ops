@@ -25,6 +25,7 @@ const PAGES = [
   ["Brands", "/gtm/brands"], ["Creators", "/gtm/creators"],
   ["Creator outreach", "/gtm/creator-outreach", "ugc creators micro influencers automated outreach acquisition pitch emails pillar verticals"],
   ["Brand newsletter", "/gtm/brand-newsletter", "weekly brand edition thursday email newsletter subscribers audience approve edition what's new product updates unsubscribe"],
+  ["Brand acquisition", "/gtm/brand-acquisition", "brand acquisition sequence six emails 30 days pitched brands touchpoints case study founder replies book a call"],
   ["Brand matching numbers", "/gtm/brand-matching", "ai brand matching kpis performance tracking coverage discover weekly email reply rate pitch pro supply 24 brands category country"],
   ["Strategic partners", "/gtm/partners", "creator educators coaches community invite pitch pro partnership pillar"],
   ["Outreach", "/gtm/outreach", "emails sent automatically replies answers queue brand@ influencer@ dashboard monitor"],
