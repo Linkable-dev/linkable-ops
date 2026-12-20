@@ -93,7 +93,7 @@ const CREATOR_COLUMNS = [
     filter: { type: "text", placeholder: "Name…" } },
   { key: "email",                     label: "Email",        width: 200, fill: true, sortable: true, defaultDir: "asc",
     filter: { type: "text", placeholder: "Email…" } },
-  { key: "instagram_username",        label: "IG Handle",    width: 140, sortable: true, defaultDir: "asc",
+  { key: "instagram_username",        label: "Socials",      width: 200, sortable: true, defaultDir: "asc",
     filter: { type: "text", placeholder: "@handle…" } },
   { key: "instagram_followers_count", label: "Followers",    width: 100, sortable: true, defaultDir: "desc",
     filter: { type: "number" } },
@@ -955,15 +955,33 @@ function renderUserCell(key, row, ctx) {
           )}
         </div>
       );
-    case "instagram_username":
+    case "instagram_username": {
+      // Her Instagram and TikTok open in a new tab, to look at her content
+      // without leaving the list. The handle shown is her Instagram, or her
+      // TikTok when she has only that.
+      const ig = String(row.instagram_username || "").trim().replace(/^@+/, "");
+      const tt = String(row.tiktok_username || "").trim().replace(/^@+/, "");
+      const shown = ig || tt;
       return (
-        <div style={{ minWidth: 0, fontSize: 13, color: theme.textMid, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {row.instagram_username
-            ? <span>@{row.instagram_username.replace(/^@+/, "")}</span>
-            : <span style={{ color: theme.textMuted }}>—</span>
-          }
+        <div style={{ minWidth: 0, display: "flex", alignItems: "center", gap: 6 }}>
+          {ig && (
+            <Btn size="sm" variant="secondary" href={`https://www.instagram.com/${encodeURIComponent(ig)}/`} target="_blank"
+              title={`Open @${ig} on Instagram`} aria-label="Instagram" style={socialCellBtn}>
+              <SocialIcon platform="instagram" />
+            </Btn>
+          )}
+          {tt && (
+            <Btn size="sm" variant="secondary" href={`https://www.tiktok.com/@${encodeURIComponent(tt)}`} target="_blank"
+              title={`Open @${tt} on TikTok`} aria-label="TikTok" style={socialCellBtn}>
+              <SocialIcon platform="tiktok" />
+            </Btn>
+          )}
+          <span style={{ minWidth: 0, fontSize: 13, color: shown ? theme.textMid : theme.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {shown ? `@${shown}` : "—"}
+          </span>
         </div>
       );
+    }
     case "instagram_followers_count":
       return (
         <div style={{ fontSize: 12, color: theme.textMid, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -1314,6 +1332,7 @@ function gateTitle(row) {
 }
 
 const socialBtn = { width: 30, height: 30, padding: 0, justifyContent: "center" };
+const socialCellBtn = { width: 26, height: 26, padding: 0, justifyContent: "center" };
 
 // Black line icons, like the app's SocialIcon: Instagram and TikTok.
 function SocialIcon({ platform }) {
