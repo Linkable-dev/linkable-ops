@@ -660,6 +660,9 @@ async function homeSeries(rangeKey) {
            AND (s.cancelled_at IS NULL OR s.cancelled_at >= g + $3::interval)
            AND (s.trial_ends_at IS NULL OR s.trial_ends_at < g + $3::interval)
            AND COALESCE(s.test, false) = false AND s.price_amount > 0 ${shopifyOnly}
+           -- A frozen charge (payment failed) collects nothing from the day it
+           -- froze, which is when its row was last written.
+           AND (s.status <> 'FROZEN' OR s.synced_at >= g + $3::interval)
            -- Same live-marketplace rule as the MRR tile; without it the tile
            -- and the sparkline beside it disagree again.
            AND NOT EXISTS (

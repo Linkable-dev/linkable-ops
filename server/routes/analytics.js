@@ -2,7 +2,7 @@ import express from "express";
 import { cloudSqlQuery } from "../lib/cloudsql.js";
 import {
   commissionEarnedSql, NOT_TEST_SUB, SHOPIFY_PLAN_SQL, CARD_PLAN_SQL,
-  cardPlanAmountSql, cardPlanTierSql, subscriptionLateral,
+  cardPlanAmountSql, cardPlanTierSql, subscriptionLateral, OWN_BRAND_USER_ID,
 } from "../lib/mainAppSql.js";
 import { mainAppSchema } from "../lib/mainAppSchema.js";
 import { signupFunnel, signupFunnelStopped, funnelDays } from "../lib/signup-funnel.js";
@@ -288,8 +288,8 @@ export function analyticsRoutes() {
   // internal stores, test shops, and brands that have uninstalled the app — and
   // the Users page has always excluded them so the list reads as the live
   // marketplace. The metrics did not, so a hidden test store on a $199 plan was
-  // counted as a quarter of MRR.
-  const BRAND_ACTIVE = `u.role = 2 AND u.deleted = 'infinity'::timestamptz AND b.deleted = '-infinity'::timestamptz AND COALESCE(b.hidden, false) = false`;
+  // counted as a quarter of MRR. Our own account is left out for the same reason.
+  const BRAND_ACTIVE = `u.role = 2 AND u.deleted = 'infinity'::timestamptz AND b.deleted = '-infinity'::timestamptz AND COALESCE(b.hidden, false) = false AND u.id <> '${OWN_BRAND_USER_ID}'::uuid`;
   // Creator sign up, step by step (lib/signup-funnel.js). Registered before
   // /:table, which would take the path otherwise.
   router.get("/signup-funnel", async (req, res) => {
@@ -333,10 +333,6 @@ export function analyticsRoutes() {
       // A test-mode Shopify charge stays ACTIVE forever and bills nobody, so
       // status alone is not enough — the MRR series in insights.js already
       // excludes them and the tiles disagreed with their own trend line.
-      // A brand on a Shopify TEST charge is not paying anyone. Needed in the
-      // subscription-health counts too, which sat next to the revenue tiles
-      // reporting a different number of paying brands.
-      const notTestFilter = hasAppSubs ? `AND ${NOT_TEST_SUB()}` : "";
       const isTestExpr = hasAppSubs ? `COALESCE(asub.test, false)` : "false";
       const subActiveFilter = hasAppSubs
         ? `AND (asub.status IS NULL OR asub.status = 'ACTIVE') AND ${NOT_TEST_SUB()}`
@@ -357,13 +353,20 @@ export function analyticsRoutes() {
                    (asub.stripe_status = 'trialing') AS in_trial
             FROM users u JOIN brands b ON b.user_id = u.id
             ${subLateral}
-            WHERE ${BRAND_ACTIVE} AND ${CARD_ROW} AND asub.stripe_status IN ('active', 'trialing')`
+            WHERE ${BRAND_ACTIVE} AND ${CARD_ROW} AND asub.stripe_status IN ('active', 'trialing')
+              -- A trial already cancelled ends without a charge: not future revenue.
+              AND NOT (asub.stripe_status = 'trialing' AND COALESCE(asub.cancel_at_period_end, false))`
         : "";
       const cardPaid = card ? `UNION ALL ${cardSelect}` : "";
       // In the subscription-health split a card brand counts where a Shopify
-      // one would: paying once Stripe has billed it (a declined card stays in
-      // "paying", as a frozen Shopify charge does), in trial while trialing.
-      const cardPaying = card ? `OR (${CARD_ROW} AND asub.stripe_status <> 'trialing')` : "";
+      // one would: paying while Stripe collects, in trial while trialing. A
+      // plan whose payment failed (declined card, frozen Shopify charge) is
+      // counted on its own: it brings in nothing until it is fixed, and
+      // counting it as paying made this page say 3 when 1 brand paid.
+      const cardPaying = card ? `OR (${CARD_ROW} AND asub.stripe_status = 'active')` : "";
+      const shopifyBlocked = hasAppSubs
+        ? `(${SHOPIFY_PLAN_SQL} AND asub.provider = 'shopify' AND asub.status = 'FROZEN' AND ${NOT_TEST_SUB()})` : "false";
+      const cardBlocked = card ? `(${CARD_ROW} AND asub.stripe_status IN ('past_due', 'unpaid'))` : "false";
       const cardInTrial = card ? `OR (${CARD_ROW} AND asub.stripe_status = 'trialing')` : "";
       // Campaigns: since #376 a products row is a campaign only when
       // is_campaign; the catalogue lives in shop_products. Old rows that were
@@ -488,7 +491,9 @@ export function analyticsRoutes() {
         // Subscription/trial health across active brands.
         cloudSqlQuery(`
           SELECT
-            COUNT(*) FILTER (WHERE (${SHOPIFY_PLAN_SQL} AND COALESCE(b.trial_expiration_date > NOW(), false) = false ${notTestFilter}) ${cardPaying}) AS paying,
+            COUNT(*) FILTER (WHERE (${SHOPIFY_PLAN_SQL} AND COALESCE(b.trial_expiration_date > NOW(), false) = false ${subActiveFilter}) ${cardPaying}) AS paying,
+            COUNT(*) FILTER (WHERE ${shopifyBlocked}) AS shopify_blocked,
+            ${card ? `COUNT(*) FILTER (WHERE ${CARD_ROW} AND asub.stripe_status = 'trialing' AND asub.cancel_at_period_end)` : "0"} AS card_trials_ending,
             -- Standard 14-day trial only (trial_plan_name empty). Admin-granted
             -- trials carry a trial_plan_name and are counted in extended_trial_active
             -- instead, so the two buckets stay mutually exclusive rather than
@@ -511,7 +516,7 @@ export function analyticsRoutes() {
                              AND COALESCE(b.trial_expiration_date > NOW(), false) = false) AS no_paid_plan,
             -- Card plans whose last charge was declined: Stripe retries, the
             -- brand keeps its plan meanwhile (main app payments part 2).
-            ${card ? `COUNT(*) FILTER (WHERE ${CARD_ROW} AND asub.stripe_status IN ('past_due', 'unpaid'))` : "0"} AS card_past_due
+            COUNT(*) FILTER (WHERE ${cardBlocked}) AS card_past_due
           FROM users u JOIN brands b ON b.user_id = u.id ${subLateral} WHERE ${BRAND_ACTIVE}`),
 
         // New brands this month vs last (momentum).
@@ -570,7 +575,7 @@ export function analyticsRoutes() {
               pipelineBrands: parseInt(r.pipeline_brands || 0),
             }));
             const top = rows[0] || { currency: "GBP", mrr: 0, arr: 0, payingBrands: 0, pipelineMrr: 0, pipelineBrands: 0 };
-            return { ...top, byCurrency: rows, pastDueBrands: parseInt(s.card_past_due || 0) };
+            return { ...top, byCurrency: rows, pastDueBrands: parseInt(s.card_past_due || 0), trialsEnding: parseInt(s.card_trials_ending || 0) };
           })() : null,
           byTier: byTier.rows.map((r) => ({
             tier: r.provider === "stripe" ? `${r.tier} · card` : r.tier,
@@ -607,6 +612,8 @@ export function analyticsRoutes() {
         },
         subscriptions: {
           paying: parseInt(s.paying || 0),
+          paymentBlocked: parseInt(s.shopify_blocked || 0) + parseInt(s.card_past_due || 0),
+          shopifyBlocked: parseInt(s.shopify_blocked || 0),
           inTrial: parseInt(s.in_trial || 0),
           extendedTrialActive: parseInt(s.extended_trial_active || 0),
           cancelledInGrace: parseInt(s.cancelled_in_grace || 0),

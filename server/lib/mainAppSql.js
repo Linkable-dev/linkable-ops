@@ -26,6 +26,12 @@ export function commissionEarnedSql(alias = "") {
 // that will never arrive. Applied wherever subscriptions become revenue.
 export const NOT_TEST_SUB = (alias = "asub") => `COALESCE(${alias}.test, false) = false`;
 
+// Linkable's own brand account in prod (it runs the "Linkable Pitch" and
+// "Linkable for Brands" campaigns). It holds a card plan like any brand, but
+// what we pay ourselves is not revenue. It cannot be marked hidden: that would
+// take its campaigns out of the app.
+export const OWN_BRAND_USER_ID = "22413767-3350-4008-a36d-0bc247b6eb82";
+
 // ── Subscriptions: Shopify plans and card plans ─────────────────────────────
 //
 // A brand holds a plan when users.account_id names one. Shopify plans read

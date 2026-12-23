@@ -235,6 +235,7 @@ export default function HomePage() {
   const baseSplit = (() => {
     const parts = [
       { label: "Paying", n: val(subscriptions.paying), color: GREEN },
+      { label: "Payment blocked", n: val(subscriptions.paymentBlocked), color: RED },
       { label: "In free trial", n: val(subscriptions.inTrial), color: AMBER },
       { label: "Linkable trial", n: val(subscriptions.extendedTrialActive), color: BLUE },
       { label: "Cancelled · in grace", n: val(subscriptions.cancelledInGrace), color: ROSE },
@@ -330,16 +331,16 @@ export default function HomePage() {
               />
               <Stat label="ARR · card plans" value={money(revenue.card.arr, { cents: true, currency: revenue.card.currency })} sub="card MRR × 12" />
               <Stat
-                label="Card past due"
-                value={num(revenue.card.pastDueBrands)}
-                accent={revenue.card.pastDueBrands ? RED : undefined}
-                sub="declined card, Stripe retrying"
+                label="Payment blocked"
+                value={num(subscriptions.paymentBlocked)}
+                accent={subscriptions.paymentBlocked ? RED : undefined}
+                sub={`${num(subscriptions.shopifyBlocked)} on Shopify · ${num(revenue.card.pastDueBrands)} by card. Not in MRR`}
               />
               <Stat
                 label="Card trial pipeline"
                 value={money(revenue.card.pipelineMrr, { currency: revenue.card.currency })}
                 accent={AMBER}
-                sub={`${num(revenue.card.pipelineBrands)} card brand${revenue.card.pipelineBrands === 1 ? "" : "s"} in trial`}
+                sub={`${num(revenue.card.pipelineBrands)} card brand${revenue.card.pipelineBrands === 1 ? "" : "s"} in trial${(revenue.card.byCurrency || []).slice(1).filter((c) => c.pipelineBrands).map((c) => ` · also ${money(c.pipelineMrr, { currency: c.currency })} from ${num(c.pipelineBrands)}`).join("")}${revenue.card.trialsEnding ? ` · ${num(revenue.card.trialsEnding)} cancelled, not counted` : ""}`}
               />
             </>
           )}
