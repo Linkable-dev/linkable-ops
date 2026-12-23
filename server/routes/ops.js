@@ -562,12 +562,14 @@ export function opsRoutes({ query = cloudSqlQuery, visibility = { setHidden: set
   // counts. Invited (brand-initiated) and Applied (creator-initiated) are
   // parallel entries, and a creator is in exactly one; both converge at
   // Accepted, which the linear stages continue from. Hidden from the brand is
-  // outside the funnel: nobody is waiting on the brand for it.
+  // outside the funnel: nobody is waiting on the brand for it. So are rejected
+  // and ended, as in the campaign row's own Applied count.
   function creatorFunnel(counts) {
     const f = { invited: 0, invited_external: 0, applied: 0, applied_external: 0, hidden: 0,
       accepted: 0, sample_accepted: 0, shipped: 0, sold: 0 };
     for (const { source, status, n } of counts) {
       if (status === "Hidden from brand") { f.hidden += n; continue; }
+      if (status === "Rejected" || status === "Ended") continue;
       const ext = source === "external";
       if (status === "Invited") { f.invited += n; if (ext) f.invited_external += n; } else { f.applied += n; if (ext) f.applied_external += n; }
       if (["Accepted", "Sample Accepted", "Shipped", "Sold"].includes(status)) f.accepted += n;
