@@ -1,9 +1,10 @@
 import { test } from "node:test";
+import { creatorAcquisitionLink } from "../lib/outreach-links.js";
 import assert from "node:assert/strict";
 import { SEQUENCES, ACQUISITION_SEQUENCE, PARTNER_SEQUENCE, LANES, compose, nextDue, choosePartnerLane } from "../lib/direct-outreach.js";
 import {
   VERTICALS, TOTAL, WEIGHTS, SEARCHES, DEFAULTS, LIMITS, QUALIFY_AT, PRIORITY_AT,
-  cellShare, nextSearch, verdict, creatorProblem, outboxRow, signupLink, pickBrands, brandLines,
+  cellShare, nextSearch, verdict, creatorProblem, outboxRow, pickBrands, brandLines,
   roomToday, chooseCreators, settingProblem, kpiRow, lastPostWords, brandsFor,
 } from "../lib/creator-acquisition.js";
 import { kpiCell, KPI_COLUMNS, runSummary, acquisitionCostLine } from "../../src/components/gtm/creatorAcquisition.js";
@@ -36,7 +37,7 @@ test("email 1 is the brief's introduction, with their category and their link", 
   assert.ok(got.text.startsWith("Hey Amy,\n\nWe came across your content and thought Linkable could be particularly relevant to you."));
   assert.ok(got.text.includes("We've built a platform that helps creators discover relevant beauty and skincare brands, reach their decision-makers directly and send personalised pitches to secure more paid partnerships."));
   assert.ok(got.text.includes("It's free to get started!"));
-  assert.ok(got.text.includes("Would you be interested in giving it a try?\nhttps://app.linkable.link/auth/creator/sign-up?"));
+  assert.ok(got.text.includes("Would you be interested in giving it a try?\nhttps://www.linkable.link/creators?utm_source=outreach&utm_medium=email&utm_campaign=creator_acquisition&utm_content=beauty_uk"));
   assert.ok(got.text.includes("Best,\nThe Linkable Team"));
 });
 
@@ -49,7 +50,7 @@ test("email 2 names three brands and email 3 is about time, both in the brief's 
   const three = compose(row({ step: 2 }), 2);
   assert.equal(three.problem, undefined);
   assert.ok(three.text.includes("Finding relevant brands, researching contacts, writing pitches and following up can take hours every week."));
-  assert.ok(three.text.includes("You can give it a try here:\nhttps://app.linkable.link/auth/creator/sign-up?"));
+  assert.ok(three.text.includes("You can give it a try here:\nhttps://www.linkable.link/creators?utm_source=outreach&utm_medium=email&utm_campaign=creator_acquisition&utm_content=beauty_uk"));
 });
 
 test("no email states a price, a plan limit or a gift, and every one says how to stop", () => {
@@ -67,12 +68,20 @@ test("a creator with no usable first name is greeted without one; pets read as p
   assert.ok(compose(row({ candidate: { vertical: "pets" }, step: 1 }), 1).text.includes("Given your focus on pets,"));
 });
 
-test("the link is the creator sign-up, marked as this campaign with their vertical and country", () => {
-  const url = new URL(signupLink(candidate));
-  assert.equal(url.origin + url.pathname, "https://app.linkable.link/auth/creator/sign-up");
+test("the link is the website's creators page, marked as this campaign with their vertical and country", () => {
+  const url = new URL(creatorAcquisitionLink(candidate));
+  assert.equal(url.origin + url.pathname, "https://www.linkable.link/creators");
   assert.equal(url.searchParams.get("utm_campaign"), "creator_acquisition");
   assert.equal(url.searchParams.get("utm_content"), "beauty_uk");
-  assert.equal(url.searchParams.get("email"), "amy@glowbyamy.co.uk");
+  assert.equal(url.searchParams.get("email"), null);
+});
+
+test("somebody enrolled with the old sign-up link gets the website in their next email", () => {
+  const old = row({ step: 1 });
+  old.variables.link = "https://app.linkable.link/auth/creator/sign-up?utm_source=outreach&email=amy%40glowbyamy.co.uk";
+  const { text } = compose(old, 1);
+  assert.doesNotMatch(text, /app\.linkable\.link/);
+  assert.ok(text.includes("https://www.linkable.link/creators?"));
 });
 
 // ---- who and how many ----

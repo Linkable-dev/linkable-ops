@@ -54,7 +54,7 @@ test("the names email follows up on the same days as the old one", () => {
   const follow = compose(row, 1);
   assert.equal(follow.subject, "Re: @a posted about ZENOTTIC Eyewear");
   assert.match(follow.text, /In case this got buried: @a posted about ZENOTTIC Eyewear here\nhttps:\/\/www\.instagram\.com\/p\/DgCvUhuDI8Y\//);
-  assert.match(follow.text, /No card needed to start:\nhttps:\/\/app\.linkable\.link\/auth\/brand\/sign-up\?utm_source=outreach&utm_medium=email&utm_campaign=brand_names&email=info%40zenottic\.com/);
+  assert.match(follow.text, /No card needed to start:\nhttps:\/\/www\.linkable\.link\/\?utm_source=outreach&utm_medium=email&utm_campaign=brand_names$/m);
 });
 
 test("a help-desk receipt is an auto-reply, a person's answer is not", () => {

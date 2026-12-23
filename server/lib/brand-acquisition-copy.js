@@ -10,7 +10,7 @@
 // lib/direct-outreach.js. Pure: nothing here reads or writes anything.
 
 import { cleanGreeting } from "./outreach-quality.js";
-import { brandSignupLink } from "./outreach-names.js";
+import { websiteLink } from "./outreach-links.js";
 import { VERTICAL_WORDS, followersShort } from "./outreach-matches.js";
 import { caseStudyByKey, caseStudyFits, pickCaseStudy } from "./case-studies.js";
 
@@ -118,8 +118,8 @@ export function callLink(n) {
   return `${CALL_URL}?${new URLSearchParams({ utm_source: "outreach", utm_medium: "email", utm_campaign: campaign(n) })}`;
 }
 
-/** The brand sign-up with their address filled in, marked as email `n`. Pure. */
-export const signupLink = (row, n) => brandSignupLink(row, campaign(n));
+/** Where "get started" goes: the website, marked as email `n`. Pure. */
+export const startLink = (n) => websiteLink("brand", campaign(n));
 
 const LABELLED_LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
 
@@ -247,7 +247,7 @@ export function acquisitionCopy(row) {
     subject4: study.subject,
   };
   for (let n = 1; n <= BRAND_ACQUISITION_STEPS.length; n++) {
-    out[`signup${n}`] = signupLink(row, n);
+    out[`signup${n}`] = startLink(n);
     out[`call${n}`] = callLink(n);
   }
   return out;

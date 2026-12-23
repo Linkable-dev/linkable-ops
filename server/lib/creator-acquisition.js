@@ -27,6 +27,7 @@
 // And three numbers: acquisition_target (how many to write to in all: the
 // brief starts with 500), acquisition_daily_credits and acquisition_daily_new.
 
+import { creatorAcquisitionLink } from "./outreach-links.js";
 import { supabase } from "./supabase.js";
 import { cloudSqlQuery } from "./cloudsql.js";
 import { claudeMessage } from "./anthropic.js";
@@ -509,20 +510,6 @@ export const brandLines = (names) => names.map((n) => `• ${n}`).join("\n");
 
 // ---------------------------------------------------------------- enrolling --
 
-const SIGNUP = "https://app.linkable.link/auth/creator/sign-up";
-
-/** Their own link to the creator sign-up: the address filled in and the
- *  visit marked as this campaign (signup_attributions). A click on it is
- *  reported by the mail service (clicked_at on the outbox row). Pure. */
-export function signupLink(c) {
-  const params = new URLSearchParams({
-    utm_source: "outreach", utm_medium: "email", utm_campaign: "creator_acquisition",
-    utm_content: `${c.vertical || ""}_${String(c.country || "").toLowerCase()}`,
-  });
-  if (c.email) params.set("email", c.email);
-  return `${SIGNUP}?${params}`;
-}
-
 /** The row our sender reads for one candidate. Pure. */
 export function outboxRow(c, brands) {
   const v = VERTICALS[c.vertical];
@@ -537,7 +524,7 @@ export function outboxRow(c, brands) {
       categoryBrands: v.brands,
       categoryFocus: v.focus,
       brands2: brandLines(brands),
-      link: signupLink(c),
+      link: creatorAcquisitionLink(c),
       ...SENDER,
       firstName: c.first_name || "",
       country: c.country,

@@ -9,6 +9,7 @@
 //
 // It never runs unless the team setting `reply_auto` is on.
 
+import { websiteLink } from "./outreach-links.js";
 import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -158,28 +159,19 @@ function brief(row, now) {
 // ---------------------------------------------------------------- the checks --
 
 /**
- * The sign-up link for this person. The bare app address opens the BRAND
- * log in page ("Welcome back... work email"), which is where both creators
- * who asked for the link in the first week landed, and neither signed up
- * (30 Nov 2026). Creators go to the creator sign up, brands to the brand one,
- * with their address already filled in and the visit marked as outreach so
- * signup_attributions shows it.
+ * Where somebody who wants to start is sent. The bare app address opens the
+ * BRAND log in page, which is where the first two creators who asked for the
+ * link landed (30 Nov 2026), so it is never sent as it is: creators get the
+ * website's creators page and brands its home page (outreach-links.js).
  */
-export function signupLinkFor(row) {
+export function startLinkFor(row) {
   const creator = row?.audience === "creator";
-  const params = new URLSearchParams({
-    utm_source: "outreach",
-    utm_medium: "email",
-    utm_campaign: creator ? "creator_reply" : "brand_reply",
-  });
-  const email = String(row?.to_email || "").trim();
-  if (email) params.set("email", email);
-  return `${LINKS.signup}/auth/${creator ? "creator" : "brand"}/sign-up?${params}`;
+  return websiteLink(creator ? "creator" : "brand", creator ? "creator_reply" : "brand_reply");
 }
 
 /** The answer with the bare app address swapped for this person's link. */
 export function withSignupLink(reply, row) {
-  return String(reply).replace(/https:\/\/app\.linkable\.link\/?(?=[\s).,;:!?]|$)/g, signupLinkFor(row));
+  return String(reply).replace(/https:\/\/app\.linkable\.link\/?(?=[\s).,;:!?]|$)/g, startLinkFor(row));
 }
 
 const allowedLink = (url) => Object.values(LINKS).some((ok) => url.replace(/[).,]+$/, "") === ok || url.startsWith(`${ok}/`) || url.startsWith(`${ok}?`));
