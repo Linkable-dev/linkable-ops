@@ -60,11 +60,13 @@ test("a bad id or a missing answer never reaches the database", async (t) => {
 test("the creators list marks held applications and carries each picture", async (t) => {
   const request = await serve(t, {
     query: async (sql) => {
-      if (sql.includes("external_creator_links")) return { rows: [] };
+      if (sql.includes("GROUP BY 1, 2")) {
+        return { rows: [{ source: "platform", status: "Hidden from brand", n: 1 }, { source: "platform", status: "Applied", n: 1 }] };
+      }
       return {
         rows: [
-          { link_id: "1", link_status: 6, creator_name: "Sarah", sales: 0, profile_pic_name: "influencer/profile/pic.jpg", instagram_profile_image: "" },
-          { link_id: "2", link_status: 2, creator_name: "Ade", sales: 0, profile_pic_name: "", instagram_profile_image: "https://cdn.example/ade.jpg" },
+          { link_id: "1", source: "platform", status: "Hidden from brand", link_status: 6, creator_name: "Sarah", sales: 0, profile_pic_name: "influencer/profile/pic.jpg", instagram_profile_image: "" },
+          { link_id: "2", source: "platform", status: "Applied", link_status: 2, creator_name: "Ade", sales: 0, profile_pic_name: "", instagram_profile_image: "https://cdn.example/ade.jpg" },
         ],
       };
     },
@@ -72,7 +74,10 @@ test("the creators list marks held applications and carries each picture", async
   });
   const res = await request(`/campaigns/${CAMPAIGN}/creators`);
   assert.equal(res.status, 200);
-  const [held, applied] = res.body;
+  assert.equal(res.body.total, 2);
+  assert.equal(res.body.funnel.hidden, 1);
+  assert.equal(res.body.funnel.applied, 1, "a hidden application is not waiting on the brand");
+  const [held, applied] = res.body.rows;
   assert.equal(held.status, "Hidden from brand");
   assert.equal(held.hidden_from_brand, true);
   assert.equal(held.can_hide_from_brand, true);
