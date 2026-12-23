@@ -158,6 +158,10 @@ describe("home metrics", { timeout: 120_000 }, () => {
     // one summed GBP and USD subscriptions together.
     assert.ok(Math.abs(latest - home.revenue.mrr) < 1,
       `sparkline says ${latest} but the tile says ${home.revenue.mrr}`);
+    // The same for card plans in dollars, which Costs & margin adds to it.
+    const cardUsd = home.revenue.card?.byCurrency.find((c) => c.currency === "USD")?.mrr ?? 0;
+    const cardLatest = series.buckets[series.buckets.length - 1]?.cardMrrUsd ?? 0;
+    assert.ok(Math.abs(cardLatest - cardUsd) < 1, `card line says ${cardLatest} but the tile says ${cardUsd}`);
   });
 });
 

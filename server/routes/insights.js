@@ -9,7 +9,7 @@ import { cloudSqlQuery, getCloudSqlPool } from "../lib/cloudsql.js";
 import { supabase } from "../lib/supabase.js";
 import { getDefaultTeamId } from "../automation/conversation-state.js";
 import { blogDb } from "../lib/blog-supabase.js";
-import { commissionEarnedSql, CARD_PLAN_SQL, CARD_PLAN_TITLES, formatMoney, trialLacksCardSql } from "../lib/mainAppSql.js";
+import { commissionEarnedSql, CARD_PLAN_SQL, CARD_PLAN_TITLES, formatMoney, trialLacksCardSql, OWN_BRAND_USER_ID } from "../lib/mainAppSql.js";
 import { cardTrialSwitchOn } from "../lib/featureSwitches.js";
 import { mainAppSchema } from "../lib/mainAppSchema.js";
 import { signupSourceJoin } from "../lib/signupSource.js";
@@ -638,7 +638,7 @@ async function homeSeries(rangeKey) {
   const shopifyOnly = schema.cardBilling ? "AND COALESCE(s.provider, 'shopify') = 'shopify'" : "";
   const shopifyOnlyBare = schema.cardBilling ? "AND COALESCE(provider, 'shopify') = 'shopify'" : "";
   const campaignOnly = schema.isCampaign ? "AND is_campaign = true" : "";
-  const [buckets, brands, creators, campaigns, accepted, orders, clicks, trials, mrr] = await Promise.all([
+  const [buckets, brands, creators, campaigns, accepted, orders, clicks, trials, mrr, cardMrrUsd] = await Promise.all([
     cloudSqlQuery(`SELECT g::date AS date FROM generate_series($1::date, date_trunc($2, NOW())::date, $3::interval) g`, [start, unit, step]).then((r) => r.rows.map((x) => x.date)),
     series("brands", `SELECT ${bucket("u.created")} AS date, COUNT(*) AS n FROM users u JOIN brands b ON b.user_id = u.id WHERE u.role = 2 AND u.created >= $1::date GROUP BY 1`, [start]),
     // Signed-up creators only (users.status = 1 is a husk), as the Creators tile.
@@ -676,6 +676,26 @@ async function homeSeries(rangeKey) {
              GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1)
           GROUP BY 1 ORDER BY 1`, [start, unit, step])
       : Promise.resolve(null),
+    // Card plans billed in dollars, for Costs & margin. Kept off the "mrr"
+    // line, which sits beside a Shopify-only tile on Home. A plan counts from
+    // the end of its trial, never ahead of it, while Stripe collects.
+    hasSubs && schema.cardBilling
+      ? series("card mrr", `
+          SELECT g::date AS date,
+                 COALESCE(SUM(s.price_amount / CASE WHEN s.interval ILIKE '%year%' THEN 12.0 ELSE 1 END), 0) AS mrr
+          FROM generate_series($1::date, date_trunc($2, NOW())::date, $3::interval) g
+          JOIN app_subscriptions s
+            ON s.provider = 'stripe' AND s.stripe_status <> 'trialing'
+           AND s.created < g + $3::interval
+           AND COALESCE(s.trial_ends_at, s.created) < LEAST(g + $3::interval, NOW())
+           AND (s.cancelled_at IS NULL OR s.cancelled_at >= g + $3::interval)
+           AND (s.status <> 'FROZEN' OR s.synced_at >= g + $3::interval)
+           AND COALESCE(s.test, false) = false AND UPPER(s.price_currency) = 'USD'
+           AND s.user_id <> '${OWN_BRAND_USER_ID}'::uuid
+           AND NOT EXISTS (
+             SELECT 1 FROM brands hb WHERE hb.user_id = s.user_id AND COALESCE(hb.hidden, false) = true)
+          GROUP BY 1 ORDER BY 1`, [start, unit, step])
+      : Promise.resolve(null),
   ]);
 
   const byDate = (rows, key = "n") => Object.fromEntries(rows.map((r) => [isoDay(r.date), num(r[key])]));
@@ -683,6 +703,7 @@ async function homeSeries(rangeKey) {
     brands: byDate(brands), creators: byDate(creators), campaigns: byDate(campaigns), accepted: byDate(accepted),
     orders: byDate(orders), gmv: byDate(orders, "gmv"), commission: byDate(orders, "commission"),
     clicks: byDate(clicks), trials: byDate(trials), mrr: mrr ? byDate(mrr, "mrr") : null,
+    cardMrrUsd: cardMrrUsd ? byDate(cardMrrUsd, "mrr") : null,
   };
   const points = buckets.map((d) => {
     const k = isoDay(d);
@@ -697,7 +718,7 @@ async function homeSeries(rangeKey) {
     previous = points.slice(0, points.length - range.count);
   }
   const sum = (arr, k) => arr.reduce((a, p) => a + (p[k] || 0), 0);
-  const totals = (arr) => arr && arr.length ? Object.fromEntries(Object.keys(maps).filter((k) => maps[k]).map((k) => [k, k === "mrr" ? (arr[arr.length - 1]?.mrr ?? 0) : sum(arr, k)])) : null;
+  const totals = (arr) => arr && arr.length ? Object.fromEntries(Object.keys(maps).filter((k) => maps[k]).map((k) => [k, k === "mrr" || k === "cardMrrUsd" ? (arr[arr.length - 1]?.[k] ?? 0) : sum(arr, k)])) : null;
   return {
     range: rangeKey in RANGES ? rangeKey : "90d", unit, previousLabel: range.label,
     buckets: current,

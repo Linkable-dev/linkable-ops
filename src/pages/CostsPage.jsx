@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTheme } from "../contexts/ThemeContext";
 import { api } from "../lib/api";
 import { SkeletonStat, SkeletonBars, SkeletonChartCard } from "../components/ui/Skeleton";
+import { monthlyRevenue } from "../lib/monthlyRevenue";
 import ProviderCosts from "../components/autopilot/ProviderCosts";
 import {
   AreaChart, Area, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
@@ -89,6 +90,8 @@ const CHART_COLORS = { mrr: "#0A0A0A", mrrDark: "#FAFAFA", commission: "#10B981"
 function RevenueTrendChart({ theme, mode, series }) {
   const buckets = series?.buckets || [];
   const hasMrr = !!series?.mrrApprox;
+  // Card plans in dollars join the Shopify line; other currencies have no place on a $ axis.
+  const data = buckets.map((b) => ({ ...b, mrr: (b.mrr || 0) + (b.cardMrrUsd || 0) }));
   const tickLabel = (d) => new Date(d).toLocaleDateString(undefined, { month: "short", year: "2-digit" });
   const tooltipStyle = { background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 8, boxShadow: theme.shadowMd, fontSize: 12, color: theme.text };
   const mrrColor = mode === "dark" ? CHART_COLORS.mrrDark : CHART_COLORS.mrr;
@@ -99,11 +102,11 @@ function RevenueTrendChart({ theme, mode, series }) {
     <Card>
       <div style={{ fontSize: 13, fontWeight: 600, color: theme.text, marginBottom: 4 }}>Revenue over time</div>
       <div style={{ fontSize: 11, color: theme.textMuted, marginBottom: 12 }}>
-        MRR (recurring, a snapshot as of each month{hasMrr ? "" : " — not available on this database"}) and
+        MRR in USD (Shopify and card plans, a snapshot as of each month{hasMrr ? "" : " — not available on this database"}) and
         commission earned on creator sales (transactional, summed per month, mixed shop currencies).
       </div>
       <ResponsiveContainer width="100%" height={220}>
-        <AreaChart data={buckets}>
+        <AreaChart data={data}>
           <defs>
             <linearGradient id="g-commission" x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor={CHART_COLORS.commission} stopOpacity={0.25} />
@@ -200,15 +203,10 @@ export default function CostsPage() {
     );
   }
 
-  const mrr = home.revenue?.mrr ?? 0;
-  const payingBrands = home.revenue?.payingBrands ?? 0;
-  // Summed across each order's own shop currency, uncoverted — the same
-  // approximation Home already makes for GMV. Not a true single total when
-  // brands sell in more than one currency, but it's the real figure, not an
-  // invented one, and it is the actual money the marketplace side earned.
-  const commission = home.marketplace?.commissionPaid ?? 0;
-  const gmvCurrency = home.marketplace?.gmvCurrency || "USD";
-  const totalRevenue = mrr + commission;
+  const revenue = monthlyRevenue(home, series);
+  const { plans, commission, payingBrands, notInUsd } = revenue;
+  const totalRevenue = revenue.totalUsd;
+  const plus = notInUsd.map((o) => money(o.amount, { currency: o.currency })).join(" + ");
 
   const providers = costs.providers || [];
   const influencersClub = providers.find((p) => p.provider === "influencers_club");
@@ -242,10 +240,10 @@ export default function CostsPage() {
 
       <Section title="This month" hint="every revenue and cost source this page knows about — not a full P&L (no hosting, infrastructure or payroll)">
         <div className="lk-grid" style={{ marginBottom: 12 }}>
-          <Stat big span={4} label="Total revenue" value={money(totalRevenue)} sub={`MRR + commission earned`} />
+          <Stat big span={4} label="Total revenue" value={money(totalRevenue)} sub={`MRR + commission earned${plus ? `, in USD · plus ${plus} not converted` : ""}`} />
           <Stat big span={4} label="Total costs" value={money(totalCost)} accent={totalCost > 0 ? undefined : theme.textMuted} sub={costsSub} />
           <Stat big span={4} label="Margin" value={money(margin)} accent={margin >= 0 ? GREEN : RED}
-            sub={marginPct != null ? `${marginPct}% of revenue` : "no revenue this month"} />
+            sub={`${marginPct != null ? `${marginPct}% of revenue` : plus ? "no revenue in USD" : "no revenue this month"}${plus ? ` · ${plus} not included` : ""}`} />
         </div>
         {(uncosted.length > 0 || !anthropic.available) && (
           <p style={{ fontSize: 12, color: theme.textMuted, margin: 0 }}>
@@ -258,9 +256,9 @@ export default function CostsPage() {
 
       <Section title="Revenue">
         <div className="lk-grid">
-          <Stat span={6} label="MRR" value={money(mrr)} sub={`${num(payingBrands)} paying brand${payingBrands === 1 ? "" : "s"} · recurring`} />
-          <Stat span={6} label="Commission" value={money(commission, { currency: gmvCurrency })}
-            sub={`on creator sales this month · transactional, ${gmvCurrency}-dominant, not currency-converted`} />
+          <Stat span={6} label="MRR" value={plans.filter((p, i) => p.brands || (i === 0 && plans.length === 1)).map((p) => money(p.mrr, { currency: p.currency })).join(" + ")} sub={`${num(payingBrands)} paying brand${payingBrands === 1 ? "" : "s"} · Shopify and card plans · recurring`} />
+          <Stat span={6} label="Commission" value={money(commission.amount, { currency: commission.currency })}
+            sub={`on creator sales this month · transactional, ${commission.currency}-dominant, not currency-converted`} />
         </div>
       </Section>
 
