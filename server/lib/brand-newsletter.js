@@ -517,7 +517,9 @@ export function withUtm(url, period, slot) {
 
 // The brief's table (section 6): the two buttons per stage.
 const CTAS = {
-  unregistered: [["Get started for free", `${APP}/auth/brand/sign-up`, "get-started"], ["Book a call", BOOK_CALL, "book-call"]],
+  // The website, not the sign up, which opens on a log in; it passes the utm
+  // tags on (outreach-links.js).
+  unregistered: [["Get started for free", `${SITE}/`, "get-started"], ["Book a call", BOOK_CALL, "book-call"]],
   // The campaigns page is where a brand starts a campaign: there is no page
   // of its own for a new one.
   inactive: [["Launch a campaign", `${APP}/brands/dashboard/campaigns`, "launch-campaign"], ["Book a call", BOOK_CALL, "book-call"]],

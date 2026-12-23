@@ -183,7 +183,7 @@ test("the two buttons per stage, in the brief's words", () => {
 });
 
 test("where the buttons go", () => {
-  assert.equal(ctasFor("unregistered").primary.url, "https://app.linkable.link/auth/brand/sign-up");
+  assert.equal(ctasFor("unregistered").primary.url, "https://www.linkable.link/");
   assert.equal(ctasFor("unregistered").secondary.url, "https://calendly.com/federico-linkable/linkable-demo");
   assert.equal(ctasFor("inactive").primary.url, "https://app.linkable.link/brands/dashboard/campaigns");
   assert.equal(ctasFor("free").primary.url, "https://app.linkable.link/brands/discover");
@@ -417,7 +417,7 @@ test("the template, in the brief's order", () => {
 
 test("the plain text version says the same", () => {
   const mail = renderEdition(edition(), { lifecycle: "unregistered", ...links });
-  for (const words of ["THE WEEKLY BRAND EDITION", "How to brief creators", "Read article: https://www.linkable.link/blog/creator-briefs?utm_source=newsletter", "What’s new at Linkable", "Get started for free: https://app.linkable.link/auth/brand/sign-up?", "Book a call: https://calendly.com/", `Unsubscribe: ${links.unsubUrl}`, "Manage preferences: "]) {
+  for (const words of ["THE WEEKLY BRAND EDITION", "How to brief creators", "Read article: https://www.linkable.link/blog/creator-briefs?utm_source=newsletter", "What’s new at Linkable", "Get started for free: https://www.linkable.link/?", "Book a call: https://calendly.com/", `Unsubscribe: ${links.unsubUrl}`, "Manage preferences: "]) {
     assert.ok(mail.text.includes(words), `"${words}" is missing from the text`);
   }
   assert.ok(!mail.text.includes("<"));

@@ -34,6 +34,8 @@ export const MAILBOX_DAILY_CEILING = 90;
 const MAX_ATTEMPTS = 3;
 
 const SIGN_OFF = "{{signature}}\nlinkable.link";
+// The home page is written for brands; creators have a page of their own.
+const CREATOR_SIGN_OFF = "{{signature}}\nlinkable.link/creators";
 const DEMO = "Easier to show than explain, if you've got 15 minutes:\nhttps://calendly.com/federico-linkable/linkable-demo";
 const NINETEEN = "One store we work with had 19 creators apply in their first month. All on commission, nothing up front.";
 // Creators hear about Pitch, and nothing else: it is what a creator can use
@@ -48,7 +50,7 @@ const CREATOR_FOLLOW_UPS = [
       "{{greeting}}",
       "Quick one. The slow part of pitching a brand is finding who to write to and chasing an answer. Linkable does both for you.",
       "You choose the brand and what you want in return: a gift, a fee, commission, or open to discuss.",
-      SIGN_OFF,
+      CREATOR_SIGN_OFF,
     ],
   },
   {
@@ -57,7 +59,7 @@ const CREATOR_FOLLOW_UPS = [
       "{{greeting}}",
       "Last one from me. If there's a brand you've wanted to work with, you can pitch them on Linkable in a few minutes, and it's free for ten a month.",
       "Either way, good luck with it.",
-      SIGN_OFF,
+      CREATOR_SIGN_OFF,
     ],
   },
 ];
@@ -247,7 +249,7 @@ export const SEQUENCES = {
       {
         afterDays: 0,
         subject: "your {{exampleBrand}} post",
-        body: ["{{greeting}}", "Saw your post about {{exampleBrand}}.\n{{examplePost}}", WHAT_IT_IS, FREE, "Want me to send you the link?", SIGN_OFF],
+        body: ["{{greeting}}", "Saw your post about {{exampleBrand}}.\n{{examplePost}}", WHAT_IT_IS, FREE, "Want me to send you the link?", CREATOR_SIGN_OFF],
       },
       ...CREATOR_FOLLOW_UPS,
     ],
@@ -264,7 +266,7 @@ export const SEQUENCES = {
           WHAT_IT_IS,
           FREE,
           "Want me to send you the link?",
-          SIGN_OFF,
+          CREATOR_SIGN_OFF,
         ],
       },
       ...CREATOR_FOLLOW_UPS,
@@ -296,8 +298,8 @@ function localSequences(t) {
   const last = { afterDays: 7, body: ["{{greeting}}", t.lastOne, "{{closingOffer}}", t.noHardFeelings, SITE] };
   const proof = { afterDays: 4, body: ["{{greeting}}", t.nineteen, "{{socialProof}}", `${t.demo}\n${DEMO_URL}`, SITE] };
   const creatorFollowUps = [
-    { afterDays: 4, body: ["{{greeting}}", t.creatorQuick, t.creatorChoose, SITE] },
-    { afterDays: 6, body: ["{{greeting}}", t.creatorLast, t.creatorLuck, SITE] },
+    { afterDays: 4, body: ["{{greeting}}", t.creatorQuick, t.creatorChoose, CREATOR_SIGN_OFF] },
+    { afterDays: 6, body: ["{{greeting}}", t.creatorLast, t.creatorLuck, CREATOR_SIGN_OFF] },
   ];
   return {
     brand_a: {
@@ -321,14 +323,14 @@ function localSequences(t) {
     creator: {
       audience: "creator",
       steps: [
-        { afterDays: 0, subject: t.creatorSubject, body: ["{{greeting}}", `${t.sawPost}\n{{examplePost}}`, t.whatItIs, t.free, t.sendLink, SITE] },
+        { afterDays: 0, subject: t.creatorSubject, body: ["{{greeting}}", `${t.sawPost}\n{{examplePost}}`, t.whatItIs, t.free, t.sendLink, CREATOR_SIGN_OFF] },
         ...creatorFollowUps,
       ],
     },
     creator_cold: {
       audience: "creator",
       steps: [
-        { afterDays: 0, subject: t.coldSubject, body: ["{{greeting}}", t.coldOpen, t.whatItIs, t.free, t.sendLink, SITE] },
+        { afterDays: 0, subject: t.coldSubject, body: ["{{greeting}}", t.coldOpen, t.whatItIs, t.free, t.sendLink, CREATOR_SIGN_OFF] },
         ...creatorFollowUps,
       ],
     },
