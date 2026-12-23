@@ -33,7 +33,7 @@ test("the first creator email reads as written, with the footer under the sign-o
     "I work on Linkable. It lets you pitch any brand you'd like to work with. You pick the brand, we help you write the proposal, send it to the right person there, and follow up for you.",
     "Ten pitches a month are free.",
     "Want me to send you the link?",
-    "Luca\nlinkable.link",
+    "Luca\nlinkable.link/creators",
     "Not for you? Reply 'no thanks' and I won't follow up.",
   ].join("\n\n"));
 });
@@ -315,7 +315,7 @@ test("an Italian creator's first email and follow-up read as written", () => {
   const first = compose(row, 0);
   assert.equal(first.subject, "il tuo post su @glossier");
   assert.match(first.text, /^Ciao Anna,\n\nHo visto il tuo post su @glossier\.\nhttps:\/\/www\.instagram\.com\/p\/abc\/\n\nLavoro per Linkable\./);
-  assert.match(first.text, /Dieci proposte al mese sono gratis\.\n\nTi mando il link\?\n\nLuca\nlinkable\.link\n\nNon fa per te\?/);
+  assert.match(first.text, /Dieci proposte al mese sono gratis\.\n\nTi mando il link\?\n\nLuca\nlinkable\.link\/creators\n\nNon fa per te\?/);
   assert.equal(compose({ ...row, subject: first.subject }, 1).subject, "Re: il tuo post su @glossier");
   // English is untouched.
   assert.equal(compose(creator, 0).subject, "your @glossier post");
