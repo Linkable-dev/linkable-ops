@@ -101,11 +101,18 @@ describe("home metrics", { timeout: 120_000 }, () => {
   });
 
   test("MRR by plan reconciles with the headline MRR", () => {
-    const summed = home.revenue.byTier.reduce((a, t) => a + t.mrr, 0);
-    assert.ok(Math.abs(summed - home.revenue.mrr) < 0.51,
-      `tiers sum to ${summed} but MRR is ${home.revenue.mrr}`);
-    const brands = home.revenue.byTier.reduce((a, t) => a + t.brands, 0);
-    assert.equal(brands, home.revenue.payingBrands);
+    // Shopify plans are the headline; card plans have a figure per currency.
+    const agree = (tiers, mrr, brands, what) => {
+      const summed = tiers.reduce((a, t) => a + t.mrr, 0);
+      assert.ok(Math.abs(summed - mrr) < 0.51, `${what} tiers sum to ${summed} but MRR is ${mrr}`);
+      assert.equal(tiers.reduce((a, t) => a + t.brands, 0), brands, what);
+    };
+    const { byTier, card } = home.revenue;
+    agree(byTier.filter((t) => t.provider !== "stripe"), home.revenue.mrr, home.revenue.payingBrands, "Shopify");
+    const cardTiers = byTier.filter((t) => t.provider === "stripe");
+    for (const c of card?.byCurrency || []) agree(cardTiers.filter((t) => t.currency === c.currency), c.mrr, c.payingBrands, `card ${c.currency}`);
+    const known = new Set((card?.byCurrency || []).map((c) => c.currency));
+    assert.ok(cardTiers.every((t) => known.has(t.currency)), "a card tier in a currency with no figure");
   });
 
   test("marketplace figures carry a currency and stay self consistent", () => {
@@ -136,8 +143,10 @@ describe("home metrics", { timeout: 120_000 }, () => {
     // Revenue counts them one way and subscription health another; a Shopify
     // test charge was paying in one and not the other, so the page showed
     // "3 paying brands" above "Paying: 4".
-    assert.equal(home.subscriptions.paying, home.revenue.payingBrands,
-      `subscription health says ${home.subscriptions.paying} paying, revenue says ${home.revenue.payingBrands}`);
+    const byCard = (home.revenue.card?.byCurrency || []).reduce((a, c) => a + c.payingBrands, 0);
+    const paying = home.revenue.payingBrands + byCard;
+    assert.equal(home.subscriptions.paying, paying,
+      `subscription health says ${home.subscriptions.paying} paying, revenue says ${paying}`);
   });
 
   test("the MRR tile agrees with the MRR sparkline beside it", async () => {
