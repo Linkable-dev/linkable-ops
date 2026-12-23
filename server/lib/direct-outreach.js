@@ -13,7 +13,8 @@
 import crypto from "node:crypto";
 import { supabase } from "./supabase.js";
 import { mendVariables, refusal } from "./outreach-quality.js";
-import { NAMES_SEQUENCE, brandSignupLink, namesEligible, namesVariables } from "./outreach-names.js";
+import { creatorAcquisitionLink, websiteLink } from "./outreach-links.js";
+import { NAMES_SEQUENCE, namesEligible, namesVariables } from "./outreach-names.js";
 import { MATCHES_SEQUENCE, loadCreatorPool, matchesCopy, matchesEligible, matchesVariables, pickCreators } from "./outreach-matches.js";
 import { BRAND_ACQUISITION_SEQUENCE, BRAND_ACQUISITION_STEPS, acquisitionCopy, linkPieces, plainLinks } from "./brand-acquisition-copy.js";
 
@@ -420,10 +421,14 @@ export function compose(row, stepIndex) {
   const variables = row.sequence === NAMES_SEQUENCE
     ? namesVariables({ ...row, variables: mended })
     : row.sequence === MATCHES_SEQUENCE
-      ? matchesCopy({ ...row, variables: mended }, brandSignupLink(row, "brand_matches"))
+      ? matchesCopy({ ...row, variables: mended }, websiteLink("brand", "brand_matches"))
       : row.sequence === BRAND_ACQUISITION_SEQUENCE
         ? acquisitionCopy({ ...row, variables: mended })
-        : mended;
+        // Worked out here, not read from the row: people enrolled before 23 Dec
+        // 2026 have the old sign-up link kept on theirs.
+        : row.sequence === ACQUISITION_SEQUENCE
+          ? { ...mended, link: creatorAcquisitionLink(mended) }
+          : mended;
   const body = fill(step.body.join("\n\n"), variables);
   let subject;
   let missing = body.missing;

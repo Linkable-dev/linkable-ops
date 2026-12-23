@@ -10,6 +10,7 @@
 // newest post is from the last 90 days. Everyone else keeps the old email.
 // Pure: the variables are worked out from what the worker already handed over.
 
+import { websiteLink } from "./outreach-links.js";
 import { postDate } from "./outreach-quality.js";
 
 export const NAMES_SEQUENCE = "brand_names";
@@ -42,14 +43,6 @@ export function namesEligible(row, now = new Date()) {
 
 const joinHandles = (hs) => (hs.length < 2 ? hs.join("") : `${hs.slice(0, -1).join(", ")} and ${hs[hs.length - 1]}`);
 
-/** The brand sign up, address filled in, marked as this email. */
-export function brandSignupLink(row, campaign) {
-  const params = new URLSearchParams({ utm_source: "outreach", utm_medium: "email", utm_campaign: campaign });
-  const email = String(row?.to_email || "").trim();
-  if (email) params.set("email", email);
-  return `https://app.linkable.link/auth/brand/sign-up?${params}`;
-}
-
 /**
  * The variables the names email reads, added to what the worker sent.
  *
@@ -70,7 +63,7 @@ export function namesVariables(row) {
     ? `${shown.join(", ")} and ${others} ${others === 1 ? "other" : "others"}`
     : joinHandles(shown);
   const many = shown.length + Math.max(0, others) > 1;
-  const link = brandSignupLink(row, "brand_names");
+  const link = websiteLink("brand", "brand_names");
   return {
     ...v,
     namesSubject: `${shown[0]} posted about ${brand}`,

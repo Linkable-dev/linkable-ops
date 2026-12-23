@@ -60,7 +60,7 @@ test("same days apart as the old email, and the follow-up names them again", () 
   const variables = matchesVariables(row, lead, pool.slice(0, 3), sent);
   const follow = compose({ ...row, sequence: MATCHES_SEQUENCE, variables, step: 1, subject: "Fashion and accessories creators for Molleln" }, 1);
   assert.match(follow.text, /in case they're useful for Molleln:\n@uk_fashion_0, 2k followers\nhttps:\/\/www\.instagram\.com\/uk_fashion_0\/\n/);
-  assert.match(follow.text, /free for the first 30 days:\nhttps:\/\/app\.linkable\.link\/auth\/brand\/sign-up\?utm_source=outreach&utm_medium=email&utm_campaign=brand_matches&email=info%40molleln\.com/);
+  assert.match(follow.text, /free for the first 30 days:\nhttps:\/\/www\.linkable\.link\/\?utm_source=outreach&utm_medium=email&utm_campaign=brand_matches$/m);
 });
 
 test("assignMatches leaves a brand alone when the creators cannot be read", async () => {

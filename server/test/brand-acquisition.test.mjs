@@ -6,7 +6,7 @@ import {
 } from "../lib/direct-outreach.js";
 import {
   BRAND_ACQUISITION_SEQUENCE, BRAND_ACQUISITION_STEPS, CATEGORY_WORDS, CALL_URL, sequenceDays, firstNameOf, plainLinks,
-  linkPieces, creatorsBlock, acquisitionCopy, callLink, signupLink,
+  linkPieces, creatorsBlock, acquisitionCopy, callLink, startLink,
 } from "../lib/brand-acquisition-copy.js";
 import { CASE_STUDIES, DEFAULT_CASE_STUDY, pickCaseStudy, caseStudyFits } from "../lib/case-studies.js";
 import {
@@ -67,7 +67,7 @@ const outbox = (extra = {}, b = brand()) => {
   return { ...outboxRow(b, a.fields, a.creators, { ledgerId: "l1", now: MONDAY }), id: "o1", thread: [], unsub_token: "a".repeat(32), created_at: MONDAY.toISOString(), ...extra };
 };
 
-const SIGNUP = (n, email = "anna%40glowlab.co.uk") => `https://app.linkable.link/auth/brand/sign-up?utm_source=outreach&utm_medium=email&utm_campaign=brand-acquisition-${n}&email=${email}`;
+const SIGNUP = (n) => `https://www.linkable.link/?utm_source=outreach&utm_medium=email&utm_campaign=brand-acquisition-${n}`;
 const CALL = (n) => `https://calendly.com/federico-linkable/linkable-demo?utm_source=outreach&utm_medium=email&utm_campaign=brand-acquisition-${n}`;
 const SIGN_OFF = "Best,\nThe Linkable Team";
 const FOOTER = "Not interested? Reply 'no thanks' and we won't write to you again.";
@@ -288,16 +288,16 @@ test("with no name we can stand behind the greeting is “Hi there,”", () => {
   assert.equal(firstNameOf("anna@shop.com", "anna@shop.com", "Shop"), "");
 });
 
-test("the two kinds of link: the sign-up with their address, and the call, both marked per email", () => {
+test("the two kinds of link: the website, and the call, both marked per email", () => {
   const row = outbox();
-  assert.equal(signupLink(row, 3), SIGNUP(3));
+  assert.equal(startLink(3), SIGNUP(3));
   assert.equal(callLink(4), CALL(4));
   assert.equal(CALL_URL, "https://calendly.com/federico-linkable/linkable-demo");
-  const u = new URL(signupLink(row, 1));
+  const u = new URL(startLink(1));
   assert.equal(u.searchParams.get("utm_source"), "outreach");
   assert.equal(u.searchParams.get("utm_medium"), "email");
   assert.equal(u.searchParams.get("utm_campaign"), "brand-acquisition-1");
-  assert.equal(u.searchParams.get("email"), "anna@glowlab.co.uk");
+  assert.equal(u.searchParams.get("email"), null);
   // In the HTML the words are the link; in the text the address follows them.
   const composed = compose(row, 3);
   const html = buildMessage(row, 3, composed).payload.html;
