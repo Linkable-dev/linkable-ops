@@ -2,6 +2,7 @@ import { Router } from "express";
 import { providerCostRoutes } from "./provider-costs.js";
 import { cloudSqlQuery } from "../lib/cloudsql.js";
 import { signedUrls } from "../lib/gcs.js";
+import { OWN_BRAND_USER_ID } from "../lib/mainAppSql.js";
 import {
   parseColumnFilters, filterConditions, textFilter, enumFilter, orderBySql,
 } from "../lib/tableQuery.js";
@@ -755,6 +756,15 @@ export function autopilotRoutes({ query = cloudSqlQuery } = {}) {
       help: "The sequence every campaign's own emails are cloned from. Without it, campaigns have nothing to send.",
     },
     {
+      key: "recruiting_sender_user_id",
+      label: "Recruiting mailboxes",
+      kind: "text",
+      placeholder: "influencer@trylinkable.link, brand@trylinkable.link",
+      pattern: /^(usr_\w+|[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+(\s*,\s*[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+)*)$/,
+      invalid: "Enter email addresses separated by commas, or one Lemlist user id (usr_…)",
+      help: "The only mailboxes new recruiting campaigns send from, separated by commas, or one Lemlist user (usr_…). Addresses not connected in Lemlist are skipped; if none is connected, new campaigns don't start.",
+    },
+    {
       key: "outreach_writer",
       label: "Who writes the emails",
       kind: "choice",
@@ -786,6 +796,36 @@ export function autopilotRoutes({ query = cloudSqlQuery } = {}) {
       kind: "number",
       placeholder: "2",
       help: "How many searches that agent may run to reach the goal. Each one spends credits.",
+    },
+    {
+      key: "content_review_min_score",
+      max: 100,
+      label: "Review of creators' posts",
+      kind: "number",
+      placeholder: "50",
+      help: "Before emailing, the AI Recruiter scores each creator's recent posts against the brief and emails the best fits first. Any number here keeps the review on; the number itself changes nothing and nobody is left out for a low score.",
+    },
+    {
+      key: "review_hold_below",
+      max: 100,
+      label: "Hold creators scoring under",
+      kind: "number",
+      placeholder: "40",
+      help: "Only with the \"AI Recruiter review hold\" switch on: creators whose posts score under this wait in the campaign's list until a person sends them.",
+    },
+    {
+      key: "wave_size",
+      label: "Creators emailed per batch",
+      kind: "number",
+      placeholder: "40",
+      help: "Only with the \"AI Recruiter waves\" switch on: how many creators of each search are emailed at a time, best fit first.",
+    },
+    {
+      key: "wave_wait_hours",
+      label: "Wait between batches",
+      kind: "number",
+      placeholder: "72",
+      help: "Only with the \"AI Recruiter waves\" switch on: hours the AI Recruiter watches a batch before sending the next.",
     },
     {
       key: "agent_patience_hours",
@@ -829,6 +869,15 @@ export function autopilotRoutes({ query = cloudSqlQuery } = {}) {
       help: "Sent when the writer is off, and whenever it produces nothing. {{brandName}}, {{campaignName}}, {{firstName}}, {{offerSummary}} and {{applyUrl}} are filled in per creator.",
     },
     {
+      key: "first_party_brand_users",
+      label: "Linkable's own brand accounts",
+      kind: "text",
+      placeholder: OWN_BRAND_USER_ID,
+      pattern: /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}(\s*,\s*[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})*$/i,
+      invalid: "Enter brand user ids separated by commas",
+      help: "Brand user ids, separated by commas. Their emails say \"we\", and they are treated as Linkable's own rather than as customers when plan limits apply. This replaces the built-in account, so include it if it should stay.",
+    },
+    {
       key: "sending_schedule",
       label: "Sending hours",
       kind: "schedule",
@@ -847,7 +896,7 @@ export function autopilotRoutes({ query = cloudSqlQuery } = {}) {
       const stored = new Map(rows.map((r) => [r.key, r]));
       res.json({
         available: true,
-        settings: SETTING_KEYS.map((k) => ({
+        settings: SETTING_KEYS.map(({ pattern: _pattern, invalid: _invalid, ...k }) => ({
           ...k,
           value: stored.get(k.key)?.value ?? "",
           note: stored.get(k.key)?.note ?? "",
@@ -879,6 +928,9 @@ export function autopilotRoutes({ query = cloudSqlQuery } = {}) {
         if (!/^\d+$/.test(value) || !Number.isInteger(n) || n <= 0 || n > (known.max ?? 100000)) {
           return res.status(400).json({ error: `Enter a whole number from 1 to ${known.max ?? 100000}` });
         }
+      }
+      if (known.pattern && value !== "" && !known.pattern.test(value)) {
+        return res.status(400).json({ error: known.invalid });
       }
       if (known.kind === "choice" && value !== "") {
         if (!known.options.some((o) => o.value === value)) {

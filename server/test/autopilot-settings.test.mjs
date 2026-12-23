@@ -30,6 +30,8 @@ test("invalid settings, allowances and rates never reach SQL", async (t) => {
     ["unknown", "1"], ["agent_max_runs", "11"], ["agent_goal_applications", "501"],
     ["agent_short_wait_minutes", "1e2"], ["agent_short_wait_minutes", "1.5"],
     ["agent_short_wait_minutes", "0"], ["agents_per_tick", "100001"],
+    ["review_hold_below", "101"], ["wave_size", "0"], ["first_party_brand_users", "linkable"],
+    ["recruiting_sender_user_id", "influencer"], ["recruiting_sender_user_id", "a@b.co; c@d.co"],
     ["outreach_writer", "unknown"], ["house_sequence", "{}"],
     ["house_sequence", JSON.stringify({ steps: [{ subject: 42, message: "Body", delay: 0 }] })],
     ["house_sequence", JSON.stringify({ steps: [{ subject: "Hi", message: "Body", delay: -1 }] })],
@@ -163,7 +165,12 @@ test("admin catalogue matches every Go runtime setting", async (t) => {
   let source;
   try { source = await readFile(new URL("../../../linkable/service-grpc/services/sourcing_settings.go", import.meta.url), "utf8"); }
   catch (e) { if (e.code === "ENOENT") return t.skip("Check out linkable alongside linkable-ops for the cross-repository contract check"); throw e; }
-  const goKeys = [...source.matchAll(/Setting\w+\s+=\s+"([^"]+)"/g)].map((m) => m[1]).sort();
+  // SettingKeys is what the service offers; a retired key keeps its constant
+  // (agent_contact_cap) but is no longer in the list.
+  const names = new Map([...source.matchAll(/(Setting\w+)\s+=\s+"([^"]+)"/g)].map((m) => [m[1], m[2]]));
+  const offered = source.slice(source.indexOf("var SettingKeys"), source.indexOf("settingsMu "));
+  const goKeys = [...offered.matchAll(/^\t\{(Setting\w+),/gm)].map((m) => names.get(m[1])).sort();
+  assert.ok(goKeys.length > 10 && goKeys.every(Boolean), "could not read SettingKeys from the Go source");
   const app = express();
   app.use(autopilotRoutes({ query: async () => ({ rows: [] }) }));
   const route = app._router.stack.find((layer) => layer.name === "router").handle.stack.find((layer) => layer.route?.path === "/settings");
@@ -194,6 +201,9 @@ test("HTTP saves, resets and estimates use actual Postgres values", {
   const samples = {
     lemlist_template_campaign_id: "cam_test", outreach_writer: "ai", sandbox_max_leads: "3",
     agent_goal_applications: "40", agent_max_runs: "4", agent_patience_hours: "24", agents_per_tick: "2",
+    recruiting_sender_user_id: "one@example.com, two@example.com", content_review_min_score: "60",
+    review_hold_below: "35", wave_size: "25", wave_wait_hours: "48",
+    first_party_brand_users: "11111111-1111-1111-1111-111111111111, 22222222-2222-2222-2222-222222222222",
     test_recipients: "test@example.com", agent_short_wait_minutes: "7", agent_max_backoff_hours: "3",
     house_sequence: JSON.stringify({ steps: [{ delay: 0, subject: "Hi", message: "Body" }] }),
     sending_schedule: JSON.stringify({ timezone: "Europe/London", start: "09:00", end: "18:00", weekdays: [1, 2, 3, 4, 5] }),

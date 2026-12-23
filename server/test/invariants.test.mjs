@@ -243,25 +243,39 @@ describe("campaign operations", { timeout: 180_000 }, () => {
     }
   });
 
+  // The drill-down is paged, 100 at most, so read every page before adding up.
+  const allCreators = async (id) => {
+    const rows = [];
+    for (;;) {
+      const got = await get(`/ops/campaigns/${id}/creators?limit=100&offset=${rows.length}`);
+      rows.push(...got.rows);
+      if (!got.rows.length || rows.length >= got.total) {
+        assert.equal(rows.length, got.total, `campaign ${id} says ${got.total} creators but its pages hold ${rows.length}`);
+        return { rows, funnel: got.funnel };
+      }
+    }
+  };
+
   test("a campaign row equals the sum of the creators behind it", async () => {
     const withSales = page.rows.filter((c) => c.sales > 0).slice(0, 3);
     const sample = withSales.length ? withSales : page.rows.slice(0, 3);
     for (const c of sample) {
-      const creators = await get(`/ops/campaigns/${c.id}/creators`);
+      const { rows: creators, funnel } = await allCreators(c.id);
       const sales = creators.reduce((a, x) => a + Number(x.sales || 0), 0);
       assert.equal(sales, c.sales,
         `"${c.campaign_name}" reports ${c.sales} sales but its creators add up to ${sales}`);
       const accepted = creators.filter((x) => ["Accepted", "Sample Accepted", "Shipped", "Sold"].includes(x.status)).length;
       assert.equal(accepted, c.creators_accepted,
         `"${c.campaign_name}" reports ${c.creators_accepted} accepted but the drill-down shows ${accepted}`);
+      assert.equal(funnel.accepted, accepted, `"${c.campaign_name}" funnel disagrees with its own rows`);
     }
   });
 
   test("rejected and ended creators are not counted as applications", async () => {
     const c = page.rows[0];
     if (!c) return;
-    const creators = await get(`/ops/campaigns/${c.id}/creators`);
-    const applied = creators.filter((x) => !["Invited", "Rejected", "Ended"].includes(x.status)).length;
+    const { rows: creators } = await allCreators(c.id);
+    const applied = creators.filter((x) => !["Invited", "Rejected", "Ended", "Hidden from brand"].includes(x.status)).length;
     assert.equal(applied, c.creators_applied,
       `"${c.campaign_name}" reports ${c.creators_applied} applied but the drill-down shows ${applied} once rejected and ended are excluded`);
   });
