@@ -274,7 +274,8 @@ describe("campaign operations", { timeout: 180_000 }, () => {
   test("rejected and ended creators are not counted as applications", async () => {
     const c = page.rows[0];
     if (!c) return;
-    const { rows: creators } = await allCreators(c.id);
+    const { rows: creators, funnel } = await allCreators(c.id);
+    assert.equal(funnel.applied, c.creators_applied, `"${c.campaign_name}" funnel says ${funnel.applied} applied, its row says ${c.creators_applied}`);
     const applied = creators.filter((x) => !["Invited", "Rejected", "Ended", "Hidden from brand"].includes(x.status)).length;
     assert.equal(applied, c.creators_applied,
       `"${c.campaign_name}" reports ${c.creators_applied} applied but the drill-down shows ${applied} once rejected and ended are excluded`);

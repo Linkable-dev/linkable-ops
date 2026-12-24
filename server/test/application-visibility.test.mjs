@@ -61,7 +61,8 @@ test("the creators list marks held applications and carries each picture", async
   const request = await serve(t, {
     query: async (sql) => {
       if (sql.includes("GROUP BY 1, 2")) {
-        return { rows: [{ source: "platform", status: "Hidden from brand", n: 1 }, { source: "platform", status: "Applied", n: 1 }] };
+        return { rows: [{ source: "platform", status: "Hidden from brand", n: 1 }, { source: "platform", status: "Applied", n: 1 },
+          { source: "platform", status: "Rejected", n: 3 }, { source: "external", status: "Ended", n: 2 }] };
       }
       return {
         rows: [
@@ -74,9 +75,9 @@ test("the creators list marks held applications and carries each picture", async
   });
   const res = await request(`/campaigns/${CAMPAIGN}/creators`);
   assert.equal(res.status, 200);
-  assert.equal(res.body.total, 2);
+  assert.equal(res.body.total, 7);
   assert.equal(res.body.funnel.hidden, 1);
-  assert.equal(res.body.funnel.applied, 1, "a hidden application is not waiting on the brand");
+  assert.equal(res.body.funnel.applied, 1, "hidden, rejected and ended are not waiting on the brand");
   const [held, applied] = res.body.rows;
   assert.equal(held.status, "Hidden from brand");
   assert.equal(held.hidden_from_brand, true);
