@@ -30,7 +30,7 @@ test("invalid settings, allowances and rates never reach SQL", async (t) => {
     ["unknown", "1"], ["agent_max_runs", "11"], ["agent_goal_applications", "501"],
     ["agent_short_wait_minutes", "1e2"], ["agent_short_wait_minutes", "1.5"],
     ["agent_short_wait_minutes", "0"], ["agents_per_tick", "100001"],
-    ["review_hold_below", "101"], ["wave_size", "0"], ["first_party_brand_users", "linkable"],
+    ["review_hold_below", "101"], ["review_hold_below", "0"], ["content_review_min_score", "-1"], ["wave_size", "0"], ["first_party_brand_users", "linkable"],
     ["recruiting_sender_user_id", "influencer"], ["recruiting_sender_user_id", "a@b.co; c@d.co"],
     ["outreach_writer", "unknown"], ["house_sequence", "{}"],
     ["house_sequence", JSON.stringify({ steps: [{ subject: 42, message: "Body", delay: 0 }] })],
@@ -160,6 +160,13 @@ test("missing migrations are reported as unavailable", async (t) => {
   assert.equal((await request("/provider-costs/lemlist", "PUT", { unit_cost: "1", currency: "USD" })).status, 409);
 });
 
+test("0 is accepted for the post review, where it means off", async (t) => {
+  const request = await serve(t, async (_sql, values) => ({ rows: [{ key: values[0], value: values[1] }] }));
+  const saved = await request("/settings/content_review_min_score", "PUT", { value: "0" });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.setting.value, "0");
+});
+
 test("admin catalogue matches every Go runtime setting", async (t) => {
   // This contract check runs when the main repository is checked out alongside ops.
   let source;
@@ -201,7 +208,7 @@ test("HTTP saves, resets and estimates use actual Postgres values", {
   const samples = {
     lemlist_template_campaign_id: "cam_test", outreach_writer: "ai", sandbox_max_leads: "3",
     agent_goal_applications: "40", agent_max_runs: "4", agent_patience_hours: "24", agents_per_tick: "2",
-    recruiting_sender_user_id: "one@example.com, two@example.com", content_review_min_score: "60",
+    recruiting_sender_user_id: "one@example.com, two@example.com", content_review_min_score: "0",
     review_hold_below: "35", wave_size: "25", wave_wait_hours: "48",
     first_party_brand_users: "11111111-1111-1111-1111-111111111111, 22222222-2222-2222-2222-222222222222",
     test_recipients: "test@example.com", agent_short_wait_minutes: "7", agent_max_backoff_hours: "3",

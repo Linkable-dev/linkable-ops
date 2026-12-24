@@ -799,11 +799,12 @@ export function autopilotRoutes({ query = cloudSqlQuery } = {}) {
     },
     {
       key: "content_review_min_score",
+      min: 0,
       max: 100,
       label: "Review of creators' posts",
       kind: "number",
       placeholder: "50",
-      help: "Before emailing, the AI Recruiter scores each creator's recent posts against the brief and emails the best fits first. Any number here keeps the review on; the number itself changes nothing and nobody is left out for a low score.",
+      help: "Before emailing, the AI Recruiter scores each creator's recent posts against the brief and emails the best fits first. 0 turns the review off; any other number keeps it on, and which one makes no difference. Nobody is left out for a low score.",
     },
     {
       key: "review_hold_below",
@@ -925,8 +926,8 @@ export function autopilotRoutes({ query = cloudSqlQuery } = {}) {
       const value = String(req.body?.value ?? "").trim();
       if (known.kind === "number" && value !== "") {
         const n = Number(value);
-        if (!/^\d+$/.test(value) || !Number.isInteger(n) || n <= 0 || n > (known.max ?? 100000)) {
-          return res.status(400).json({ error: `Enter a whole number from 1 to ${known.max ?? 100000}` });
+        if (!/^\d+$/.test(value) || !Number.isInteger(n) || n < (known.min ?? 1) || n > (known.max ?? 100000)) {
+          return res.status(400).json({ error: `Enter a whole number from ${known.min ?? 1} to ${known.max ?? 100000}` });
         }
       }
       if (known.pattern && value !== "" && !known.pattern.test(value)) {
