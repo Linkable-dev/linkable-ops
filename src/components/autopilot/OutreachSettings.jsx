@@ -367,7 +367,7 @@ export default function OutreachSettings({ defaultLimit, onDefaultLimitChange })
                       ) : (
                         <input
                           type={s.kind === "number" ? "number" : "text"}
-                          min={s.kind === "number" ? 1 : undefined}
+                          min={s.kind === "number" ? (s.min ?? 1) : undefined}
                           max={s.kind === "number" ? (s.max ?? 100000) : undefined}
                           step={s.kind === "number" ? 1 : undefined}
                           value={drafts[s.key] ?? ""}
