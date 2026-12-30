@@ -28,7 +28,7 @@ Only these facts may be stated as facts. Anything else about Linkable must be le
 - Growth (most popular): $199 per month (or $1,990 a year). Up to 50 new creators a month and up to 10 public campaigns at once.
 - Scale: $499 per month (or $4,990 a year). Up to 100 new creators a month and up to 20 public campaigns at once, advanced campaign and creator insights, priority support and onboarding.
 - Every plan, Free included, adds 2.5% of creator driven sales.
-- Paid plans start with a free trial of 30 days. Change plan or cancel any time.
+- Paid plans start with a free trial of 14 days. Change plan or cancel any time.
 - Every paid plan includes the full platform: any collaboration type, unlimited applications and invitations, AI creator matching and campaign setup, messaging and briefs, shipping and tracking, a content library with usage rights tracked, affiliate tracking and payouts. Private campaigns are unlimited on every plan.
 - Public campaigns are the ones creators on Linkable can find and apply to. Private campaigns are for the brand's own creators.
 - Brands sign up at app.linkable.link. Connecting a Shopify store is optional; with it, products and orders sync. A brand can sign up with Shopify, with WooCommerce, or with neither. Linkable is also listed on the Shopify App Store (apps.shopify.com/linkable-1).
