@@ -25,8 +25,8 @@
 //   externalCreatorInvites external_creator_invites, brands' email invites
 //   brandMembers       brand_members, people a brand added to its team
 //   pitches            pitches + pitch_brands, creators' pitches to brands
-//   reviewFlags        creator_review_flags, creators flagged for a look after
-//                      repeated deadline pauses (QA 233)
+//   collabFlags        creator_collab_flags, collaborations 7 days overdue for
+//                      the team to review (QA 239)
 import { cloudSqlQuery, currentDbTarget } from "./cloudsql.js";
 
 const TTL_MS = 5 * 60_000;
@@ -52,7 +52,7 @@ const PROBE_SQL = `SELECT
   ${tbl("sourcing_candidates")} AS sourcing_candidates,
   ${tbl("referrals")} AS referrals,
   ${tbl("external_creator_invites")} AS external_creator_invites,
-  ${tbl("creator_review_flags")} AS review_flags,
+  ${tbl("creator_collab_flags")} AS collab_flags,
   ${tbl("brand_members")} AS brand_members,
   (${col("pitches", "token")} AND ${tbl("pitch_brands")}) AS pitches`;
 
@@ -61,7 +61,7 @@ const NOTHING = Object.freeze({
   shopProducts: false, isCampaign: false, payoutHolds: false, creatorFeeCharges: false,
   connectIssues: false, inviteLinks: false,
   signupAttributions: false, sourcingCandidates: false, referrals: false, externalCreatorInvites: false,
-  reviewFlags: false, brandMembers: false, pitches: false,
+  collabFlags: false, brandMembers: false, pitches: false,
 });
 
 export async function mainAppSchema(target = currentDbTarget()) {
@@ -86,7 +86,7 @@ export async function mainAppSchema(target = currentDbTarget()) {
       sourcingCandidates: r.sourcing_candidates === true,
       referrals: r.referrals === true,
       externalCreatorInvites: r.external_creator_invites === true,
-      reviewFlags: r.review_flags === true,
+      collabFlags: r.collab_flags === true,
       brandMembers: r.brand_members === true,
       pitches: r.pitches === true,
     });

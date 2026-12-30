@@ -13,6 +13,7 @@ import { useSearchParams } from "react-router-dom";
 import { BrandLink } from "../components/brand/BrandLink";
 import GrantTrialModal from "../components/trials/GrantTrialModal";
 import { planLabel } from "../components/trials/planConfig";
+import { FlaggedCreators } from "../components/users/FlaggedCreators";
 import ManageBrandModal from "../components/users/ManageBrandModal";
 import { isCardPlan, cardPlanName, cardStatusLabel } from "../lib/cardPlans";
 import { SIGNUP_SOURCE_OPTIONS, signupSourceLabel, signupSourceTitle } from "../lib/signupSources";
@@ -22,7 +23,7 @@ import {
   useColumnOrder, DragHandle, describeFilter,
 } from "../components/table/tableTools";
 
-const TABS = [["brands", "Brands"], ["creators", "Creators"], ["deleted", "Deleted"]];
+const TABS = [["brands", "Brands"], ["creators", "Creators"], ["flagged", "Flagged creators"], ["deleted", "Deleted"]];
 
 // Most recently active first: the operator almost always wants the people who
 // are actually using the product right now, not whoever signed up last.
@@ -195,7 +196,7 @@ export default function UsersPage() {
   const isDev = target === "dev";
   // ?tab=creators&q=handle deep links (command palette, alerts).
   const [params] = useSearchParams();
-  const [tab, setTab] = useState(() => (["brands", "creators", "deleted"].includes(params.get("tab")) ? params.get("tab") : "brands"));
+  const [tab, setTab] = useState(() => (["brands", "creators", "flagged", "deleted"].includes(params.get("tab")) ? params.get("tab") : "brands"));
   const [q, setQ] = useState(() => params.get("q") || "");
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -206,7 +207,6 @@ export default function UsersPage() {
   const [holding, setHolding] = useState(null); // user_id whose payouts are being held/released
   const [hiding, setHiding] = useState(null); // user_id being taken off / put back on this page
   const [approving, setApproving] = useState(null); // user_id being let in past the sign up checks
-  const [reviewing, setReviewing] = useState(null); // user_id whose review flag is being closed
   const [actionError, setActionError] = useState("");
   const [sort, setSort] = useState(DEFAULT_SORT);
   const [filters, setFilters] = useState({});
@@ -273,6 +273,8 @@ export default function UsersPage() {
   // "View" signing in as the brand.
   const latestFetch = useRef(0);
   const fetchRows = useCallback(async () => {
+    // Flagged creators reads its own list (FlaggedCreators).
+    if (tab === "flagged") return;
     const fetchId = ++latestFetch.current;
     const isLatest = () => fetchId === latestFetch.current;
     setLoading(true);
@@ -493,32 +495,6 @@ export default function UsersPage() {
     }
   }
 
-  // The main app flags a creator after a second unresolved deadline pause in
-  // six months (QA 233). Nothing is blocked by the flag; Reviewed just says
-  // the team has looked, so the pill goes away.
-  async function handleReviewed(row) {
-    const label = row.instagram_username ? `@${row.instagram_username.replace(/^@+/, "")}`
-      : (`${row.first_name || ""} ${row.last_name || ""}`.trim() || row.email);
-    const ok = await ask({
-      title: `Mark ${label} as reviewed?`,
-      body: `${row.review_flag_detail ? `${row.review_flag_detail}. ` : ""}This only clears the flag. It doesn't change their pauses or what they can do in the app.`,
-      confirmLabel: "Mark reviewed",
-    });
-    if (!ok) return;
-    setActionError("");
-    setReviewing(row.user_id);
-    try {
-      await api.markCreatorReviewed(row.user_id);
-      setRows((rs) => rs.map((r) => (r.user_id === row.user_id
-        ? { ...r, review_flagged_at: null, review_flag_detail: "" }
-        : r)));
-    } catch (err) {
-      setActionError(`${row.email}: ${err.message}`);
-    } finally {
-      setReviewing(null);
-    }
-  }
-
   async function handleRestore(row) {
     const label = row.store_name || row.email || "this brand";
     const ok = await ask({
@@ -584,6 +560,8 @@ export default function UsersPage() {
         setShowHidden(false);
       }} />
 
+      {tab === "flagged" ? <FlaggedCreators /> : (
+      <>
       <div style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div style={{ flex: "0 1 420px", minWidth: 240 }}>
           <Input
@@ -701,12 +679,10 @@ export default function UsersPage() {
                 disqualifyBusy={disqualifying === row.user_id}
                 hideBusy={hiding === row.user_id}
                 approveBusy={approving === row.user_id}
-                reviewBusy={reviewing === row.user_id}
                 onImpersonate={() => handleImpersonate(row)}
                 onDisqualify={() => handleDisqualify(row)}
                 onHide={() => handleHide(row)}
                 onApproveGate={() => handleApproveGate(row)}
-                onReviewed={() => handleReviewed(row)}
               />
             ))}
           </CardGrid>
@@ -815,14 +791,12 @@ export default function UsersPage() {
               holdBusy={holding === row.user_id}
               hideBusy={hiding === row.user_id}
               approveBusy={approving === row.user_id}
-              reviewBusy={reviewing === row.user_id}
               onImpersonate={() => handleImpersonate(row)}
               onManage={() => setManageRow(row)}
               onDisqualify={() => handleDisqualify(row)}
               onPayoutHold={() => handlePayoutHold(row)}
               onHide={() => handleHide(row)}
               onApproveGate={() => handleApproveGate(row)}
-              onReviewed={() => handleReviewed(row)}
             />
           ))
         )}
@@ -864,6 +838,8 @@ export default function UsersPage() {
           </div>
         )
       )}
+      </>
+      )}
       {confirmDialog}
     </div>
   );
@@ -877,7 +853,7 @@ export default function UsersPage() {
 function renderUserCell(key, row, ctx) {
   const {
     tab, theme, avatar, initials, showImg, onImgError,
-    busy, disqualifyBusy, holdBusy, hideBusy, approveBusy, reviewBusy, onImpersonate, onManage, onDisqualify, onPayoutHold, onHide, onApproveGate, onReviewed,
+    busy, disqualifyBusy, holdBusy, hideBusy, approveBusy, onImpersonate, onManage, onDisqualify, onPayoutHold, onHide, onApproveGate,
   } = ctx;
   switch (key) {
     case "avatar":
@@ -946,7 +922,6 @@ function renderUserCell(key, row, ctx) {
             {row.never_signed_up && <InvitedPill />}
             {row.ops_hidden && <HiddenPill title="Hidden from this page and from Discover. Unhide puts them back in both." />}
             {row.gate_held && <GatePill row={row} />}
-            {row.review_flagged_at && <ReviewFlagPill row={row} />}
           </span>
           {(row.location_country || row.location_city) && (
             <div style={{ fontSize: 11, color: theme.textMuted, fontWeight: 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -1005,17 +980,6 @@ function renderUserCell(key, row, ctx) {
     case "actions":
       return (
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, minWidth: 0 }}>
-          {tab === "creators" && row.review_flagged_at && (
-            <Btn
-              size="sm"
-              variant="outline"
-              onClick={onReviewed}
-              loading={reviewBusy}
-              title={reviewFlagTitle(row)}
-            >
-              Reviewed
-            </Btn>
-          )}
           {tab === "creators" && row.gate_held && (
             <Btn
               size="sm"
@@ -1089,7 +1053,7 @@ function renderUserCell(key, row, ctx) {
   }
 }
 
-function UserRow({ row, tab, theme, template, orderedColumns, busy, disqualifyBusy, holdBusy, hideBusy, approveBusy, reviewBusy, onImpersonate, onManage, onDisqualify, onPayoutHold, onHide, onApproveGate, onReviewed }) {
+function UserRow({ row, tab, theme, template, orderedColumns, busy, disqualifyBusy, holdBusy, hideBusy, approveBusy, onImpersonate, onManage, onDisqualify, onPayoutHold, onHide, onApproveGate }) {
   const kind = tab === "brands" ? "brand" : "creator";
   const avatar = avatarFor(row, kind);
   const initials = initialsFor(row, kind);
@@ -1099,7 +1063,7 @@ function UserRow({ row, tab, theme, template, orderedColumns, busy, disqualifyBu
   const ctx = {
     tab, theme, avatar, initials, showImg,
     onImgError: () => setImgFailed(true),
-    busy, disqualifyBusy, holdBusy, hideBusy, approveBusy, reviewBusy, onImpersonate, onManage, onDisqualify, onPayoutHold, onHide, onApproveGate, onReviewed,
+    busy, disqualifyBusy, holdBusy, hideBusy, approveBusy, onImpersonate, onManage, onDisqualify, onPayoutHold, onHide, onApproveGate,
   };
 
   return (
@@ -1151,7 +1115,7 @@ const cardBadge = { padding: "2px 8px", borderRadius: 999, fontSize: 11, fontWei
 // engagement rate, audience, location, Hide, and the same actions as the table
 // row. Followers can arrive as the string "undefined" on old rows (see the
 // table cell), and engagement rate is already a percentage.
-function CreatorCard({ row, theme, busy, disqualifyBusy, hideBusy, approveBusy, reviewBusy, onImpersonate, onDisqualify, onHide, onApproveGate, onReviewed }) {
+function CreatorCard({ row, theme, busy, disqualifyBusy, hideBusy, approveBusy, onImpersonate, onDisqualify, onHide, onApproveGate }) {
   const avatar = avatarFor(row, "creator");
   const [imgFailed, setImgFailed] = useState(false);
   const showImg = avatar && !imgFailed;
@@ -1178,7 +1142,7 @@ function CreatorCard({ row, theme, busy, disqualifyBusy, hideBusy, approveBusy, 
         {showImg
           ? <img src={avatar} alt="" draggable="false" style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={() => setImgFailed(true)} />
           : initialsFor(row, "creator")}
-        {(row.never_signed_up || row.disqualified_at || row.ops_hidden || row.gate_held || row.gate_approved_at || row.review_flagged_at) && (
+        {(row.never_signed_up || row.disqualified_at || row.ops_hidden || row.gate_held || row.gate_approved_at) && (
           <div style={{ position: "absolute", left: 8, top: 8, display: "flex", flexWrap: "wrap", gap: 4 }}>
             {row.never_signed_up && (
               <span title={INVITED_TITLE} style={{ ...cardBadge, background: "#475569" }}>
@@ -1193,11 +1157,6 @@ function CreatorCard({ row, theme, busy, disqualifyBusy, hideBusy, approveBusy, 
             {!row.gate_held && row.gate_approved_at && (
               <span title={gateTitle(row)} style={{ ...cardBadge, background: "#15803D" }}>
                 Approved
-              </span>
-            )}
-            {row.review_flagged_at && (
-              <span title={reviewFlagTitle(row)} style={{ ...cardBadge, background: "#C2410C" }}>
-                Flagged for review
               </span>
             )}
             {row.disqualified_at && (
@@ -1273,18 +1232,6 @@ function CreatorCard({ row, theme, busy, disqualifyBusy, hideBusy, approveBusy, 
           </Btn>
         )}
         <span style={{ flex: 1 }} />
-        {row.review_flagged_at && (
-          <Btn
-            size="sm"
-            variant="outline"
-            onClick={onReviewed}
-            loading={reviewBusy}
-            title={reviewFlagTitle(row)}
-            style={cardBtn}
-          >
-            Reviewed
-          </Btn>
-        )}
         {row.gate_held && (
           <Btn
             size="sm"
@@ -1555,29 +1502,6 @@ function InvitedPill() {
       }}
     >
       INVITED, NEVER SIGNED UP
-    </span>
-  );
-}
-
-// Why the main app flagged her, as a hover line.
-function reviewFlagTitle(row) {
-  return `Flagged for review on ${friendlyDate(row.review_flagged_at)}${row.review_flag_detail ? `: ${row.review_flag_detail}` : ""}.\nNothing is blocked by the flag. Reviewed clears it.`;
-}
-
-function ReviewFlagPill({ row }) {
-  const color = "#C2410C";
-  return (
-    <span
-      title={reviewFlagTitle(row)}
-      style={{
-        display: "inline-flex", alignItems: "center", flexShrink: 0,
-        padding: "1px 6px", borderRadius: 999,
-        fontSize: 9, fontWeight: 700, lineHeight: 1.5, letterSpacing: 0.3,
-        color, background: hexToRgba(color, 0.12),
-        border: `1px solid ${hexToRgba(color, 0.28)}`,
-      }}
-    >
-      FLAGGED
     </span>
   );
 }

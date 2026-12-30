@@ -637,9 +637,12 @@ export const api = {
   // Let in a creator the main app's sign up checks held back.
   approveCreatorGate: (userId) =>
     request(`/admin-users/${userId}/approve-creator-gate`, { method: "POST" }),
-  // Close a creator's open review flag (repeated deadline pauses).
-  markCreatorReviewed: (userId) =>
-    request(`/admin-users/${userId}/review-flag/reviewed`, { method: "POST" }),
+  // Collaborations 7 days overdue (Flagged creators tab), a page at a time.
+  listCreatorFlags: (query = {}) =>
+    request(`/admin-users/flagged-creators?${new URLSearchParams(query)}`),
+  // action: dismiss | restrict | restore; reason (restrict): content | post | other.
+  actOnCreatorFlag: (flagId, action, reason) =>
+    request(`/admin-users/flagged-creators/${flagId}/${action}`, { method: "POST", body: JSON.stringify({ reason }) }),
   // Hold a creator's payouts while something is looked into, and release them
   // (main app payments part 2). A reason is required to hold.
   getPayoutHold: (userId) =>
